@@ -8,7 +8,7 @@ from ._web3_http_provider import CustomHTTPProvider
 LEAFAGE_ENDPOINT = os.environ.get(
     'LEAFAGE_ENDPOINT',
     'http://internal-chaintable-nodex-rpc-proxy-alb-604841886.ap-northeast-1.elb.amazonaws.com',
-).rstrip('/')
+)
 
 
 EVM_CHAIN_IDS: dict[str, int] = {
