@@ -1,6 +1,6 @@
+from . import _client
 from ._call_builder import ContractCallBuilder
-from .client import leafage_client
-from .error import BlockNotFoundError
+from ._errors import BlockNotFoundError
 
 
 __all__ = ['ChainState']
@@ -19,50 +19,50 @@ class ChainState:
 
     def get_address_balance(self, addr):
         block_context = self._get_block_context()
-        hex_string = leafage_client.get_address_balance(self._chain_id, block_context, addr)
+        hex_string = _client.get_address_balance(self._chain_id, block_context, addr)
         return int(hex_string, 16)
 
     def get_address_code(self, addr):
         block_context = self._get_block_context()
-        hex_string = leafage_client.get_address_code(self._chain_id, block_context, addr)
+        hex_string = _client.get_address_code(self._chain_id, block_context, addr)
         return hex_string
 
     def get_storage_at(self, addr, slot):
         block_context = self._get_block_context()
-        hex_string = leafage_client.get_storage_at(self._chain_id, block_context, addr, slot)
+        hex_string = _client.get_storage_at(self._chain_id, block_context, addr, slot)
         return hex_string
 
     @classmethod
     def get_address_nonce(cls, chain_id, addr):
         block_context = {'type': 'Equals',
                          'block_id': 'latest'}
-        nonce_hex = leafage_client.get_address_nonce(chain_id, block_context, addr)
+        nonce_hex = _client.get_address_nonce(chain_id, block_context, addr)
         return int(nonce_hex, 16)
 
     @classmethod
     def get_block_by_id(cls, chain_id, block_id):
-        block = leafage_client.get_block_by_id(chain_id, block_id)
+        block = _client.get_block_by_id(chain_id, block_id)
         if not block:
             raise BlockNotFoundError(chain_id, block_id)
         return block
 
     @classmethod
     def get_block_by_height(cls, chain_id, block_height):
-        block = leafage_client.get_block_by_height(chain_id, block_height)
+        block = _client.get_block_by_height(chain_id, block_height)
         if not block:
             raise BlockNotFoundError(chain_id, block_height)
         return block
 
     @classmethod
     def get_latest_block(cls, chain_id):
-        block = leafage_client.get_block_latest(chain_id)
+        block = _client.get_block_latest(chain_id)
         if not block:
             raise BlockNotFoundError(chain_id, 'latest')
         return block
 
     @classmethod
     def check_block_is_valid(cls, chain_id, block_id) -> bool:
-        return leafage_client.check_block_is_valid(chain_id, block_id)
+        return _client.check_block_is_valid(chain_id, block_id)
 
     def contract(self, *contracts: str):
         return ContractCallBuilder(self).contract(*contracts)

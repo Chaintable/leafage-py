@@ -2,7 +2,7 @@ import os
 
 from web3 import Web3
 
-from ._web3_http_provider import CustomHTTPProvider
+from ._http_provider import CustomHTTPProvider
 
 
 LEAFAGE_ENDPOINT = os.environ.get(

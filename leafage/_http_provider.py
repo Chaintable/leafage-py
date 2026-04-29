@@ -10,7 +10,6 @@ from urllib3.util.retry import Retry
 
 
 def get_session_pool() -> requests.Session:
-    session = requests.Session()
     adapter = HTTPAdapter(
         pool_connections=10,
         pool_maxsize=100,
@@ -21,6 +20,7 @@ def get_session_pool() -> requests.Session:
         ),
         pool_block=False,
     )
+    session = requests.Session()
     session.mount('http://', adapter)
     session.mount('https://', adapter)
     return session
@@ -39,10 +39,10 @@ class CustomHTTPProvider(HTTPProvider):
         request_data = self.encode_rpc_request(method, params)
 
         request_kwargs = dict(self.get_request_kwargs())
-        cur_headers = request_kwargs.get("headers", {})
-        if cur_headers:
-            cur_headers.update(headers or {})
-        request_kwargs["headers"] = cur_headers
+        current_headers = request_kwargs.get("headers", {})
+        if current_headers:
+            current_headers.update(headers or {})
+        request_kwargs["headers"] = current_headers
         raw_response = self._request_session_manager.make_post_request(
             self.endpoint_uri,
             request_data,
