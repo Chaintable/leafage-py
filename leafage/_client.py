@@ -3,14 +3,14 @@ from datetime import datetime, UTC
 from web3 import Web3
 from hexbytes import HexBytes
 
-from ._endpoints import W3_DICT, CustomHTTPProvider
+from ._endpoints import W3_DICT
 
 
 def _headers() -> dict:
     return {
-        'x-load-deadline': str(int(datetime.now(UTC).timestamp()) + 10),
-        'x-load-priority': 'low',
-        'x-load-retries': '0',
+        'x-load-deadline': str(int(datetime.now(UTC).timestamp()) + 10),  # timeout 10s
+        'x-load-priority': 'middle',  # high, middle, low
+        'x-load-retries': '2',
     }
 
 
@@ -18,7 +18,7 @@ def _request(chain_id: str, method: str, params: list):
     rpc_response = W3_DICT[chain_id].provider.make_request(
         method=method,
         params=params,
-        headers=_headers(),
+        headers=_headers(),  # noqa
     )
     if 'error' in rpc_response:
         raise Exception(rpc_response['error'])

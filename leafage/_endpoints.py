@@ -2,14 +2,12 @@ import os
 
 from web3 import Web3
 
-from ._http_provider import CustomHTTPProvider
-
+from ._http_provider import CustomWeb3HTTPProvider
 
 LEAFAGE_ENDPOINT = os.environ.get(
     'LEAFAGE_ENDPOINT',
     'http://internal-chaintable-nodex-rpc-proxy-alb-604841886.ap-northeast-1.elb.amazonaws.com',
 )
-
 
 EVM_CHAIN_IDS: dict[str, int] = {
     'eth': 1,
@@ -146,8 +144,7 @@ EVM_CHAIN_IDS: dict[str, int] = {
     'botanix': 3637,
 }
 
-
 W3_DICT: dict[str, Web3] = {
-    chain_id: Web3(provider=CustomHTTPProvider(endpoint_uri=f'{LEAFAGE_ENDPOINT}/{num}'))
+    chain_id: Web3(provider=CustomWeb3HTTPProvider(endpoint_uri=f'{LEAFAGE_ENDPOINT}/{num}'))
     for chain_id, num in EVM_CHAIN_IDS.items()
 }

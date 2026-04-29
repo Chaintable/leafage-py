@@ -107,6 +107,7 @@ from ._errors import (
 __all__ = ['ContractCallBuilder']
 
 ADDR_ZERO = '0x0000000000000000000000000000000000000000'
+MULTICALL_CHUNCK_SIZE = 20
 
 
 class ContractCallBuilder:
@@ -246,7 +247,7 @@ class ContractCallBuilder:
             raise ContractCallInvalidInputError('contracts x methods x payloads cant be flat correctly')
 
         all_return_values = []
-        for flat_contract_method_payload in chunked(iter_flat, 20):
+        for flat_contract_method_payload in chunked(iter_flat, MULTICALL_CHUNCK_SIZE):
             _return_values = self._rpc_multicall(flat_contract_method_payload)
             all_return_values.extend(_return_values)
 
