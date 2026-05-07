@@ -95,38 +95,19 @@ import re
 import eth_utils
 import eth_abi
 import eth_abi.grammar
+from eth_abi.grammar import BasicType, TupleType
 
-from .client import leafage_client
-from .error import (
+from . import _client
+from ._errors import (
     ContractCallInvalidInputError,
     ContractExecutionError,
     ContractCallServiceError,
 )
 
-
 __all__ = ['ContractCallBuilder']
 
-
 ADDR_ZERO = '0x0000000000000000000000000000000000000000'
-
-
-def chunked(iterable, size):
-    if size < 1:
-        raise ValueError(f'size should be >= 1, got {size}')
-    it = iter(iterable)
-    while True:
-        chunk = tuple(itertools.islice(it, size))
-        if not chunk:
-            break
-        yield chunk
-
-
-def is_hexstr(s: str, bytes_len=None):
-    if isinstance(bytes_len, int) and bytes_len > 0:
-        hex_len = bytes_len * 2
-        return isinstance(s, str) and bool(re.compile(rf'0x[\da-fA-F]{{{hex_len}}}').fullmatch(s))
-    else:
-        return isinstance(s, str) and bool(re.compile(r'0x[\da-fA-F]*').fullmatch(s))
+MULTICALL_CHUNCK_SIZE = 20
 
 
 class ContractCallBuilder:
@@ -137,7 +118,6 @@ class ContractCallBuilder:
         self._methods: list[_MethodSignature] = []
         self._payloads: list[list] = []
 
-        from eth_abi.grammar import BasicType, TupleType
         self._methods_params: list[tuple[BasicType | TupleType]] = []
 
         self._from_addr = ADDR_ZERO
@@ -267,25 +247,9 @@ class ContractCallBuilder:
             raise ContractCallInvalidInputError('contracts x methods x payloads cant be flat correctly')
 
         all_return_values = []
-        all_call_errors = []
-        for flat_contract_method_payload in chunked(iter_flat, 20):
-            _values, _errors = self._rpc_multicall(flat_contract_method_payload)
-            all_return_values.extend(_values)
-            all_call_errors.extend(_errors)
-            # In strict mode, early_fail=True already short-circuits within the
-            # batch on the node; break here so we also skip subsequent batches.
-            if self._raise_on_error and any(e is not None for e in _errors):
-                break
-
-        if self._raise_on_error and any(e is not None for e in all_call_errors):
-            fail_count = sum(1 for e in all_call_errors if e is not None)
-            first_err_idx = next(i for i, e in enumerate(all_call_errors) if e is not None)
-            first_code, first_msg = all_call_errors[first_err_idx]
-            total = len(all_call_errors)
-            msg = (f"Contract call failed at index {first_err_idx}: "
-                   f"[{first_code}] {first_msg}"
-                   f" ({fail_count} of {total} calls failed)")
-            raise ContractExecutionError(msg, results=all_return_values, errors=all_call_errors)
+        for flat_contract_method_payload in chunked(iter_flat, MULTICALL_CHUNCK_SIZE):
+            _return_values = self._rpc_multicall(flat_contract_method_payload)
+            all_return_values.extend(_return_values)
 
         return all_return_values
 
@@ -306,7 +270,7 @@ class ContractCallBuilder:
             )
 
         try:
-            result = leafage_client.contract_multicall(
+            response = _client.contract_multicall(
                 chain_id=self._chain_state._chain_id,
                 block_context=self._chain_state._get_block_context(),
                 block_overrides=self._chain_state.get_block_overrides(),
@@ -319,30 +283,34 @@ class ContractCallBuilder:
         except Exception as exc:
             raise ContractCallServiceError() from exc
 
-        _ = result['stats']
-        result_list = result['results']
+        result_stats = response['stats']
+        result_list = response['results']
 
         return_values = []
-        call_errors = []
 
-        for _, result, method_signature in zip(call_list, result_list, method_signature_list):
+        for call, result, method_signature in zip(call_list, result_list, method_signature_list):
             err_code = result['code']
             err_msg = result['err']
             if err_code != 0:  # err_code might be a negative number if error occurred. eg: -39004 EVM failed
+                if self._raise_on_error:
+                    raise ContractExecutionError(
+                        code=err_code,
+                        msg=err_msg,
+                        chain_id=self._chain_state._chain_id,
+                        block_id=result_stats['block_hash'],
+                        method=str(method_signature),
+                        call_payload=call,
+                    )
                 return_values.append(None)
-                call_errors.append((err_code, err_msg))
-                continue
-            call_errors.append(None)
-            res: str = result['result']
-            res_bytes = bytes.fromhex(res.removeprefix('0x'))
-            raw_values = eth_abi.decode(method_signature.output_abi, res_bytes)
-            # auto unpack single value
-            if isinstance(raw_values, tuple) and len(raw_values) == 1:
-                return_values.append(raw_values[0])
             else:
-                return_values.append(raw_values)
+                res: str = result['result']
+                res_bytes = bytes.fromhex(res.removeprefix('0x'))
+                raw_values = eth_abi.decode(method_signature.output_abi, res_bytes)
+                # auto unpack single value
+                decoded_value = raw_values[0] if isinstance(raw_values, tuple) and len(raw_values) == 1 else raw_values
+                return_values.append(decoded_value)
 
-        return return_values, call_errors
+        return return_values
 
 
 class _GettingMethods:
@@ -400,6 +368,7 @@ class _MethodSignature:
         input_start = signature.index('(')
         input_end = self.index_end_paren(signature, input_start) + 1
 
+        self._signature = signature
         self.func_name = signature[:input_start]
         self.input = signature[input_start:input_end]
         self.output = signature[input_end:]
@@ -408,6 +377,9 @@ class _MethodSignature:
         # but eth_abi.decode/encode wants the components list ["uint256", ...] — strip the outer layer.
         self.input_abi = [comp.to_type_str() for comp in eth_abi.grammar.parse(self.input).components] if self.input != '()' else []
         self.output_abi = [comp.to_type_str() for comp in eth_abi.grammar.parse(self.output).components] if self.output != '()' else []
+
+    def __str__(self):
+        return self._signature
 
     @staticmethod
     def index_end_paren(string: str, start: int) -> int:
@@ -421,3 +393,22 @@ class _MethodSignature:
                 if depth == 0:
                     return idx
         return -1
+
+
+def chunked(iterable, size):
+    if size < 1:
+        raise ValueError(f'size should be >= 1, got {size}')
+    it = iter(iterable)
+    while True:
+        chunk = tuple(itertools.islice(it, size))
+        if not chunk:
+            break
+        yield chunk
+
+
+def is_hexstr(s: str, bytes_len=None):
+    if isinstance(bytes_len, int) and bytes_len > 0:
+        hex_len = bytes_len * 2
+        return isinstance(s, str) and bool(re.compile(rf'0x[\da-fA-F]{{{hex_len}}}').fullmatch(s))
+    else:
+        return isinstance(s, str) and bool(re.compile(r'0x[\da-fA-F]*').fullmatch(s))

@@ -1,6 +1,6 @@
-from .chain import ChainState
-from .client import LeafageClient, leafage_client
-from .error import (
+from ._chain import ChainState
+from ._errors import (
+    LeafageError,
     BlockNotFoundError,
     ContractCallError,
     ContractCallInvalidInputError,
@@ -10,8 +10,7 @@ from .error import (
 
 __all__ = [
     'ChainState',
-    'LeafageClient',
-    'leafage_client',
+    'LeafageError',
     'BlockNotFoundError',
     'ContractCallError',
     'ContractCallInvalidInputError',
