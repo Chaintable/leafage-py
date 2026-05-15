@@ -4,6 +4,7 @@ from web3 import Web3
 from hexbytes import HexBytes
 
 from ._endpoints import W3_DICT
+from ._errors import BlockNotFoundError
 
 
 def _headers() -> dict:
@@ -21,6 +22,16 @@ def _request(chain_id: str, method: str, params: list):
         headers=_headers(),  # noqa
     )
     if 'error' in rpc_response:
+        if rpc_response['error'].get('code') in (-39006, -39007):
+            block_id_msg = rpc_response['error']['message']
+            if isinstance(block_id_msg, str):
+                block_id_msg = (block_id_msg
+                                .removesuffix('is invalid')
+                                .removeprefix('block id')  # block id 0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee is invalid
+                                .removeprefix('block height')  # block height 9999999 is invalid
+                                .strip())
+            raise BlockNotFoundError(chain_id=chain_id, block_id=block_id_msg)
+
         raise Exception(rpc_response['error'])
     return rpc_response['result']
 

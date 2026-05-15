@@ -42,22 +42,16 @@ class ChainState:
     @classmethod
     def get_block_by_id(cls, chain_id, block_id):
         block = _client.get_block_by_id(chain_id, block_id)
-        if not block:
-            raise BlockNotFoundError(chain_id, block_id)
         return block
 
     @classmethod
     def get_block_by_height(cls, chain_id, block_height):
         block = _client.get_block_by_height(chain_id, block_height)
-        if not block:
-            raise BlockNotFoundError(chain_id, block_height)
         return block
 
     @classmethod
     def get_latest_block(cls, chain_id):
         block = _client.get_block_latest(chain_id)
-        if not block:
-            raise BlockNotFoundError(chain_id, 'latest')
         return block
 
     @classmethod
