@@ -4,3 +4,5 @@ eth-utils>=4.0.0
 hexbytes>=1.0.0
 requests>=2.32.3
 urllib3>=2.0.0
+grpcio>=1.70
+protobuf>=5.29
