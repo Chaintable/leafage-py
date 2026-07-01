@@ -6,14 +6,8 @@ from ._http_provider import CustomWeb3HTTPProvider
 from ._grpc_provider import LeafageGRPCProvider
 from ._grpc_client import connection
 
-# 直连 web3 节点的默认 endpoint（沙箱外、且用户未显式指定时使用）。
 _DEFAULT_ENDPOINT = 'http://internal-chaintable-nodex-rpc-proxy-alb-604841886.ap-northeast-1.elb.amazonaws.com'
-
-# 用户显式指定的 endpoint（例如第三方 w3 RPC）。设置了就优先直连它，
-# 即使在沙箱内也不走 proxy —— 对应 "http 服务器既能用 uds 又能 tcp"。
 _ENDPOINT_OVERRIDE = os.environ.get('LEAFAGE_ENDPOINT')
-
-# 保留旧名，兼容其它模块 / 外部引用；等于实际生效的 HTTP base（override 优先）。
 LEAFAGE_ENDPOINT = _ENDPOINT_OVERRIDE or _DEFAULT_ENDPOINT
 
 EVM_CHAIN_IDS: dict[str, int] = {
@@ -152,15 +146,6 @@ EVM_CHAIN_IDS: dict[str, int] = {
 }
 
 def _make_provider(num: int):
-    """按运行环境选 provider。优先级：
-
-      用户显式 LEAFAGE_ENDPOINT（直连 HTTP，第三方 RPC 也走这）
-      > PROXY_SOCKET_PATH 存在（沙箱内经 UDS gRPC proxy）
-      > 默认 endpoint（直连 HTTP）
-
-    与 blockdb-py / blockx-py 一致：只要 proxy 的 UDS 存在就默认走 proxy，
-    用户无需任何额外设置（沙箱引擎已提前注入 PROXY_SOCKET_PATH）。
-    """
     if _ENDPOINT_OVERRIDE:
         return CustomWeb3HTTPProvider(endpoint_uri=f'{_ENDPOINT_OVERRIDE}/{num}')
     if connection.proxy_enabled():

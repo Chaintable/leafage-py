@@ -1,14 +1,3 @@
-"""web3 provider，将 JSON-RPC 经 UDS gRPC proxy 送出（notebook 沙箱内使用）.
-
-与 CustomWeb3HTTPProvider 的 make_request 签名保持一致，是 W3_DICT 里的 drop-in
-替代：不同点仅在于不发 HTTP POST，而是把编码后的 JSON-RPC body 包进
-leafage.Call(chain_id, json)，经 PROXY_SOCKET_PATH 指向的 UDS 打到引擎 proxy，
-由 proxy 转发到对应链的 web3 节点。
-
-沙箱外（未设 PROXY_SOCKET_PATH）不会用到本 provider —— 由 _endpoints.py 决定
-用 HTTP 还是本 gRPC provider。
-"""
-
 from web3.providers import JSONBaseProvider
 from web3.types import (
     RPCEndpoint,
@@ -23,19 +12,12 @@ import leafage_pb2_grpc  # noqa: E402
 
 
 def _to_metadata(headers: dict[str, str] | None):
-    """把 HTTP 风格 headers 转成 gRPC metadata。
-
-    proxy 服务端从 gRPC metadata 读取 x-load-deadline 并透传给上游 web3 节点
-    （见 emulator/proxy/ingress/internal/leafage/server.go）。gRPC metadata key
-    必须为小写 ASCII，这里统一 lower()；全部透传，保持与 HTTP 头一致的语义。
-    """
     if not headers:
         return ()
     return tuple((k.lower(), str(v)) for k, v in headers.items())
 
 
 class LeafageGRPCProvider(JSONBaseProvider):
-    """经 UDS gRPC proxy 收发 JSON-RPC 的 web3 provider。"""
 
     def __init__(self, chain_id: int, **kwargs):
         super().__init__(**kwargs)

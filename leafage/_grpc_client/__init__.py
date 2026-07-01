@@ -1,10 +1,3 @@
-"""leafage._grpc_client —— leafage 内部 gRPC 客户端.
-
-pb2 模块位于 proto/_generated/，此处把路径注入 sys.path，让 provider 实现
-能通过裸名 `import leafage_pb2` 找到生成代码（protoc 默认 import 风格，
-与 blockdb-py / blockx-py 保持一致）。
-"""
-
 import os as _os
 import sys as _sys
 
