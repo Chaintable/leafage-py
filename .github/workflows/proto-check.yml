@@ -1,0 +1,41 @@
+name: proto-check
+
+# 校验提交进仓库的 gRPC stub 与 leafage.proto 一致。
+# 生成代码是 check-in 的（见 leafage/_grpc_client/proto/_generated/），装包时不跑 protoc；
+# 所以必须防止有人改了 .proto 却忘了 `make proto` + 提交。此 job 重新生成一遍再 diff，
+# 不一致就红。
+#
+# grpcio-tools 固定 1.70.0：stub 就是用它生成的（bundled protoc → Protobuf 5.29.0，
+# GRPC_GENERATED_VERSION 1.70.0）。换版本会导致 stub 内容漂移、diff 误报。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  proto-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install grpcio-tools (pinned to the stub's generator version)
+        run: pip install "grpcio-tools==1.70.0"
+
+      - name: Regenerate stubs
+        run: make proto
+
+      - name: Verify committed stubs are up to date
+        run: |
+          if ! git diff --quiet -- leafage/_grpc_client/proto/_generated; then
+            echo "::error::生成的 gRPC stub 与 leafage.proto 不一致。"
+            echo "请在本地跑 'make proto' 并把 leafage/_grpc_client/proto/_generated/ 的改动一起提交。"
+            echo "--- git diff ---"
+            git diff -- leafage/_grpc_client/proto/_generated
+            exit 1
+          fi
+          echo "stub 与 .proto 一致 ✓"

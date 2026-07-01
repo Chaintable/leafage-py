@@ -3,11 +3,12 @@ import os
 from web3 import Web3
 
 from ._http_provider import CustomWeb3HTTPProvider
+from ._grpc_provider import LeafageGRPCProvider
+from ._grpc_client import connection
 
-LEAFAGE_ENDPOINT = os.environ.get(
-    'LEAFAGE_ENDPOINT',
-    'http://internal-chaintable-nodex-rpc-proxy-alb-604841886.ap-northeast-1.elb.amazonaws.com',
-)
+_DEFAULT_ENDPOINT = 'http://internal-chaintable-nodex-rpc-proxy-alb-604841886.ap-northeast-1.elb.amazonaws.com'
+_ENDPOINT_OVERRIDE = os.environ.get('LEAFAGE_ENDPOINT')
+LEAFAGE_ENDPOINT = _ENDPOINT_OVERRIDE or _DEFAULT_ENDPOINT
 
 EVM_CHAIN_IDS: dict[str, int] = {
     'eth': 1,
@@ -144,7 +145,15 @@ EVM_CHAIN_IDS: dict[str, int] = {
     'botanix': 3637,
 }
 
+def _make_provider(num: int):
+    if _ENDPOINT_OVERRIDE:
+        return CustomWeb3HTTPProvider(endpoint_uri=f'{_ENDPOINT_OVERRIDE}/{num}')
+    if connection.proxy_enabled():
+        return LeafageGRPCProvider(chain_id=num)
+    return CustomWeb3HTTPProvider(endpoint_uri=f'{_DEFAULT_ENDPOINT}/{num}')
+
+
 W3_DICT: dict[str, Web3] = {
-    chain_id: Web3(provider=CustomWeb3HTTPProvider(endpoint_uri=f'{LEAFAGE_ENDPOINT}/{num}'))
+    chain_id: Web3(provider=_make_provider(num))
     for chain_id, num in EVM_CHAIN_IDS.items()
 }
