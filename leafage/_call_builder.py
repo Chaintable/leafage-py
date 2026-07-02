@@ -100,18 +100,30 @@ name_str, name_b32 = (chain_state
                       .method('name()(string)', 'name()(bytes32)')
                       .payload([], [])
                       .values())
-# If the contract returns bytes32: name_str is None, name_b32 holds the value.
+# If the contract returns a string: name_str holds it, name_b32 is None (and vice-versa).
 
-Rules for such a group (calls sharing the same contract + same calldata):
-  - As long as ONE candidate decodes, the group succeeds; candidates that fail to decode
-    yield None instead of raising. This holds even under the default raise_on_error=True,
-    because the SDK groups purely by (contract, calldata) and can't tell a deliberate probe
-    from an accidental duplicate — a failed sibling next to a decoded one is treated as a
-    probe miss.
-  - Only if EVERY candidate fails does it count as an error: raise_on_error=True raises
-    ContractResultDecodeError (wrapping the underlying eth_abi DecodingError); False → None.
-A lone call (unique calldata) that fails to decode is just a group of one with no winner,
-so it follows the same rule: raise (wrapped) under True, None under False.
+Within such a group (2+ candidates sharing the same contract + calldata) a candidate is
+VALID only if it both decodes AND round-trips — i.e. re-encoding the decoded value
+reproduces the raw return bytes exactly. Merely decoding without error is not enough:
+the same 32-byte word decodes happily as bytes32 / uint256 / int256 / address, and a
+dynamic string's return decodes as bytes32 too (you just get the offset word as garbage).
+The round-trip check rejects those structural mismatches.
+
+Rules for the group:
+  - Valid candidates each return their value. Several can be valid at once: bytes32 vs
+    uint256 vs int256 on a genuine 32-byte word are indistinguishable at the byte level,
+    so the SDK honestly returns a value for each — you pick. Only structurally-impossible
+    interpretations (wrong length / bad padding / non-round-tripping) become None.
+  - A candidate that is invalid while a sibling is valid yields None, even under the
+    default raise_on_error=True — the SDK groups purely by (contract, calldata) and treats
+    a failed sibling next to a valid one as a probe miss, not an error.
+  - Only if EVERY candidate is invalid does it count as an error: raise_on_error=True
+    raises ContractResultDecodeError; False → None.
+
+The round-trip check is scoped to probe groups only. A lone call (unique calldata) keeps
+the plain behavior: a successful decode is returned as-is (no round-trip second-guessing);
+a decode that raises is wrapped as ContractResultDecodeError under raise_on_error=True, or
+yields None under False.
 """
 
 import itertools
@@ -346,8 +358,20 @@ class ContractCallBuilder:
     def _decode_outcomes(self, outcomes):
         # Group calls that hit the same contract with the same calldata — an identical on-chain
         # call, hence an identical raw result decoded several ways (the output-type probe). The
-        # group succeeds if any candidate decodes; only an all-failed group is a real error.
+        # group succeeds if any candidate is valid; only an all-invalid group is a real error.
+        #
+        # Inside a probe group (2+ candidates) a candidate must not just decode but also
+        # round-trip (re-encoding the decoded value reproduces the raw bytes). Plain decoding
+        # is too permissive: a 32-byte word decodes as bytes32/uint256/int256/address alike,
+        # and a dynamic string's return also decodes as bytes32 (offset word) — the round-trip
+        # rejects those structural mismatches. Lone calls skip this and keep the raw decode.
         _UNSET = object()
+
+        group_size = {}
+        for outcome in outcomes:
+            if outcome['exec_error'] is None:
+                key = (outcome['call']['to'], outcome['call']['input'])
+                group_size[key] = group_size.get(key, 0) + 1
 
         group_has_winner = {}
         for outcome in outcomes:
@@ -359,11 +383,18 @@ class ContractCallBuilder:
             key = (outcome['call']['to'], outcome['call']['input'])
             group_has_winner.setdefault(key, False)
             method_signature = outcome['method']
+            raw_bytes = outcome['raw_bytes']
             try:
-                raw_values = eth_abi.decode(method_signature.output_abi, outcome['raw_bytes'])
+                raw_values = eth_abi.decode(method_signature.output_abi, raw_bytes)
             except eth_abi.exceptions.DecodingError as exc:
                 outcome['decode_error'] = exc
                 continue
+
+            # Probe group: a decode that doesn't canonically round-trip is only a coincidental
+            # reinterpretation of another type's bytes — treat it as an invalid candidate.
+            if group_size[key] > 1 and not _round_trips(method_signature.output_abi, raw_values, raw_bytes):
+                continue
+
             # auto unpack single value
             outcome['value'] = raw_values[0] if isinstance(raw_values, tuple) and len(raw_values) == 1 else raw_values
             group_has_winner[key] = True
@@ -475,6 +506,20 @@ class _MethodSignature:
                 if depth == 0:
                     return idx
         return -1
+
+
+def _round_trips(output_abi, decoded_values, raw_bytes) -> bool:
+    """True iff re-encoding the decoded values reproduces raw_bytes exactly.
+
+    A correct decode of a complete ABI return buffer consumes every byte and canonically
+    round-trips. A wrong-type decode that merely happened to succeed (e.g. reading a dynamic
+    string's offset word as bytes32) leaves the buffer's structure unaccounted for and fails
+    this check.
+    """
+    try:
+        return eth_abi.encode(output_abi, list(decoded_values)) == raw_bytes
+    except Exception:
+        return False
 
 
 def chunked(iterable, size):

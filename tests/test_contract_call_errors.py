@@ -56,6 +56,10 @@ def _encode_bytes32(value: bytes):
     return '0x' + eth_abi.encode(['bytes32'], [value.ljust(32, b'\x00')]).hex()
 
 
+def _encode_string(value: str):
+    return '0x' + eth_abi.encode(['string'], [value]).hex()
+
+
 ADDR_A = '0x' + 'aa' * 20
 ADDR_B = '0x' + 'bb' * 20
 ADDR_USER = '0x' + '00' * 20
@@ -256,13 +260,14 @@ class TestContractCallErrorClassification:
 class TestContractResultDecode:
     """
     同一 selector 的多候选（输出类型探测）解码分组：
-    - 组内有一个解码成功 → 失败兄弟静默 None（不抛，无视 raise_on_error）
-    - 整组全败 → raise_on_error=True 抛 ContractResultDecodeError（wrap eth_abi）；False → None
-    - 落单调用解码失败 = 单元素无 winner 组，同规则
+    - 组内候选「有效」= 解码成功 且（probe 组内还需）规范往返：re-encode 回原 raw
+    - 组内有一个有效 → 无效兄弟静默 None（不抛，无视 raise_on_error）
+    - 整组全无效 → raise_on_error=True 抛 ContractResultDecodeError；False → None
+    - 落单调用不做往返校验：解码成功即返回；解码抛错才走无 winner 规则
     """
 
     def test_probe_one_candidate_wins_sibling_is_none(self):
-        """name()(string) / name()(bytes32) 同一 eth_call；合约返回 bytes32 → string 位 None"""
+        """合约返回 bytes32：probe string 抛错 → None；bytes32 命中"""
         cs = _make_chain_state_mock()
         raw = _encode_bytes32(b'PEPE')
         # 两个候选发的是同一 call，节点回同一份 raw（这里显式给两份相同结果）
@@ -280,6 +285,65 @@ class TestContractResultDecode:
 
         assert name_str is None
         assert name_b32 == b'PEPE'.ljust(32, b'\x00')
+
+    def test_probe_bytes32_on_string_return_is_rejected_by_round_trip(self):
+        """真实 USDC bug：合约返回 string，probe [bytes32, string] → bytes32 解出垃圾但往返失败 → None"""
+        cs = _make_chain_state_mock()
+        raw = _encode_string('USD Coin')  # 96 字节：offset + len + data
+        mock_result = _make_multicall_result([
+            {'code': 0, 'err': '', 'result': raw},
+            {'code': 0, 'err': '', 'result': raw},
+        ])
+
+        with patch(PATCH_TARGET, return_value=mock_result):
+            name_b32, name_str = (cs
+                                  .contract(ADDR_A)
+                                  .method('name()(bytes32)', 'name()(string)')
+                                  .payload([], [])
+                                  .values())
+
+        # bytes32 解码不抛错（读了 offset 字），但 re-encode ≠ 96 字节 → 判无效 → None
+        assert name_b32 is None
+        assert name_str == 'USD Coin'
+
+    def test_probe_same_width_types_all_return_values(self):
+        """同宽度值类型不可约歧义：32 字节 word probe [uint256, bytes32, int256] → 全部有效返回"""
+        cs = _make_chain_state_mock()
+        raw = _encode_uint256(12345)
+        mock_result = _make_multicall_result([
+            {'code': 0, 'err': '', 'result': raw},
+            {'code': 0, 'err': '', 'result': raw},
+            {'code': 0, 'err': '', 'result': raw},
+        ])
+
+        with patch(PATCH_TARGET, return_value=mock_result):
+            as_uint, as_b32, as_int = (cs
+                                       .contract(ADDR_A)
+                                       .method('v()(uint256)', 'v()(bytes32)', 'v()(int256)')
+                                       .payload([], [], [])
+                                       .values())
+
+        assert as_uint == 12345
+        assert as_int == 12345
+        assert as_b32 == (12345).to_bytes(32, 'big')  # 全部返回，无 None
+
+    def test_lone_call_skips_round_trip_returns_decoded_value(self):
+        """落单调用不做往返校验：单独 probe bytes32 打到 string 返回 → 仍返回（垃圾）值，不判 None"""
+        cs = _make_chain_state_mock()
+        raw = _encode_string('USD Coin')
+        mock_result = _make_multicall_result([
+            {'code': 0, 'err': '', 'result': raw},
+        ])
+
+        with patch(PATCH_TARGET, return_value=mock_result):
+            value, = (cs
+                      .contract(ADDR_A)
+                      .method('name()(bytes32)')
+                      .payload([])
+                      .values())
+
+        # 单候选组不触发往返校验，解码成功（offset 字）即返回，非 None
+        assert value == (32).to_bytes(32, 'big')
 
     def test_probe_winner_suppresses_sibling_even_when_raise_on_error_true(self):
         """默认 raise_on_error=True 下，组内有 winner 仍不为失败兄弟抛错"""
