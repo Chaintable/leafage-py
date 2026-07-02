@@ -9,6 +9,8 @@ ContractCallBuilder 异常分类的单元测试 —— mock RPC，不命中网�
 - 异常继承关系（catch 父类、互不包含）
 
 """
+import eth_abi
+import eth_abi.exceptions
 import pytest
 from unittest.mock import patch
 
@@ -19,6 +21,7 @@ from leafage import (
     ContractCallInvalidInputError,
     ContractCallServiceError,
     ContractExecutionError,
+    ContractResultDecodeError,
     LeafageError,
 )
 
@@ -47,6 +50,10 @@ def _make_multicall_result(results_list, *, block_hash=None):
 
 def _encode_uint256(value):
     return '0x' + value.to_bytes(32, 'big').hex()
+
+
+def _encode_bytes32(value: bytes):
+    return '0x' + eth_abi.encode(['bytes32'], [value.ljust(32, b'\x00')]).hex()
 
 
 ADDR_A = '0x' + 'aa' * 20
@@ -242,6 +249,191 @@ class TestContractCallErrorClassification:
                  .method('balanceOf(address)(uint256)')
                  .payload([ADDR_USER])
                  .values())
+
+
+# ==================== 解码 & 重复 selector 探测 ====================
+
+class TestContractResultDecode:
+    """
+    同一 selector 的多候选（输出类型探测）解码分组：
+    - 组内有一个解码成功 → 失败兄弟静默 None（不抛，无视 raise_on_error）
+    - 整组全败 → raise_on_error=True 抛 ContractResultDecodeError（wrap eth_abi）；False → None
+    - 落单调用解码失败 = 单元素无 winner 组，同规则
+    """
+
+    def test_probe_one_candidate_wins_sibling_is_none(self):
+        """name()(string) / name()(bytes32) 同一 eth_call；合约返回 bytes32 → string 位 None"""
+        cs = _make_chain_state_mock()
+        raw = _encode_bytes32(b'PEPE')
+        # 两个候选发的是同一 call，节点回同一份 raw（这里显式给两份相同结果）
+        mock_result = _make_multicall_result([
+            {'code': 0, 'err': '', 'result': raw},
+            {'code': 0, 'err': '', 'result': raw},
+        ])
+
+        with patch(PATCH_TARGET, return_value=mock_result):
+            name_str, name_b32 = (cs
+                                  .contract(ADDR_A)
+                                  .method('name()(string)', 'name()(bytes32)')
+                                  .payload([], [])
+                                  .values())
+
+        assert name_str is None
+        assert name_b32 == b'PEPE'.ljust(32, b'\x00')
+
+    def test_probe_winner_suppresses_sibling_even_when_raise_on_error_true(self):
+        """默认 raise_on_error=True 下，组内有 winner 仍不为失败兄弟抛错"""
+        cs = _make_chain_state_mock()
+        raw = _encode_bytes32(b'X')
+        mock_result = _make_multicall_result([
+            {'code': 0, 'err': '', 'result': raw},
+            {'code': 0, 'err': '', 'result': raw},
+        ])
+
+        with patch(PATCH_TARGET, return_value=mock_result):
+            results = (cs
+                       .contract(ADDR_A)
+                       .method('name()(string)', 'name()(bytes32)')
+                       .payload([], [])
+                       .values())  # 不设 options，默认 raise_on_error=True
+
+        assert results == [None, b'X'.ljust(32, b'\x00')]
+
+    def test_probe_all_candidates_fail_raises_wrapped(self):
+        """整组全败（raw 两种都解不了）→ 默认抛 ContractResultDecodeError，cause 为 eth_abi 异常"""
+        cs = _make_chain_state_mock()
+        raw = '0x00000004'  # 4 字节，string 和 bytes32 都解不了
+        mock_result = _make_multicall_result([
+            {'code': 0, 'err': '', 'result': raw},
+            {'code': 0, 'err': '', 'result': raw},
+        ])
+
+        with patch(PATCH_TARGET, return_value=mock_result):
+            with pytest.raises(ContractResultDecodeError) as exc_info:
+                (cs
+                 .contract(ADDR_A)
+                 .method('name()(string)', 'name()(bytes32)')
+                 .payload([], [])
+                 .values())
+
+        exc = exc_info.value
+        assert isinstance(exc.__cause__, eth_abi.exceptions.DecodingError)
+        assert exc.chain_id == 'eth'
+        assert exc.raw_hex == '00000004'
+        assert 'name()' in exc.method
+
+    def test_probe_all_candidates_fail_returns_none_when_raise_false(self):
+        """整组全败 + raise_on_error=False → 全 None"""
+        cs = _make_chain_state_mock()
+        raw = '0x00000004'
+        mock_result = _make_multicall_result([
+            {'code': 0, 'err': '', 'result': raw},
+            {'code': 0, 'err': '', 'result': raw},
+        ])
+
+        with patch(PATCH_TARGET, return_value=mock_result):
+            results = (cs
+                       .contract(ADDR_A)
+                       .method('name()(string)', 'name()(bytes32)')
+                       .payload([], [])
+                       .options(raise_on_error=False)
+                       .values())
+
+        assert results == [None, None]
+
+    def test_lone_decode_failure_raises_wrapped_by_default(self):
+        """落单调用（无重复 selector）解码失败 → 默认抛包装错误，不再泄漏 eth_abi 异常"""
+        cs = _make_chain_state_mock()
+        mock_result = _make_multicall_result([
+            {'code': 0, 'err': '', 'result': '0x00000004'},  # uint256 需要 32 字节
+        ])
+
+        with patch(PATCH_TARGET, return_value=mock_result):
+            with pytest.raises(ContractResultDecodeError):
+                (cs
+                 .contract(ADDR_A)
+                 .method('totalSupply()(uint256)')
+                 .payload([])
+                 .values())
+
+    def test_lone_decode_failure_returns_none_when_raise_false(self):
+        """落单解码失败 + raise_on_error=False → None（该 flag 现在覆盖本地解码）"""
+        cs = _make_chain_state_mock()
+        mock_result = _make_multicall_result([
+            {'code': 0, 'err': '', 'result': '0x00000004'},
+        ])
+
+        with patch(PATCH_TARGET, return_value=mock_result):
+            result, = (cs
+                       .contract(ADDR_A)
+                       .method('totalSupply()(uint256)')
+                       .payload([])
+                       .options(raise_on_error=False)
+                       .values())
+
+        assert result is None
+
+    def test_no_raw_eth_abi_exception_leaks(self):
+        """解码异常绝不以 eth_abi 原类型冒给用户"""
+        cs = _make_chain_state_mock()
+        mock_result = _make_multicall_result([
+            {'code': 0, 'err': '', 'result': '0x00000004'},
+        ])
+
+        with patch(PATCH_TARGET, return_value=mock_result):
+            with pytest.raises(LeafageError):  # 是 SDK 错误，不是 eth_abi.exceptions.DecodingError
+                (cs
+                 .contract(ADDR_A)
+                 .method('totalSupply()(uint256)')
+                 .payload([])
+                 .values())
+
+    def test_duplicate_selector_grouping_across_chunk_boundary(self):
+        """跨 20 分块边界的重复 selector 仍正确归组：把一对 name() 探测放在第 20/21 位"""
+        cs = _make_chain_state_mock()
+
+        # 前 20 个 totalSupply()（各自独立 call，uint256 正常），第 21、22 个是 name() 的 string/bytes32 探测。
+        # 分块大小 20 → 第 21/22 落在第二块，验证归组不受分块影响。
+        methods = ['totalSupply()(uint256)'] * 20 + ['name()(string)', 'name()(bytes32)']
+        payloads = [[]] * 22
+        name_raw = _encode_bytes32(b'TKN')
+        results_list = (
+            [{'code': 0, 'err': '', 'result': _encode_uint256(i)} for i in range(20)]
+            + [{'code': 0, 'err': '', 'result': name_raw},
+               {'code': 0, 'err': '', 'result': name_raw}]
+        )
+
+        # 真实后端每 20 个 call 一块、分次请求，故按 call_list 长度依序切片下发。
+        state = {'offset': 0}
+
+        def _chunked(*args, **kwargs):
+            n = len(kwargs['call_list'])
+            chunk = results_list[state['offset']:state['offset'] + n]
+            state['offset'] += n
+            return _make_multicall_result(chunk)
+
+        with patch(PATCH_TARGET, side_effect=_chunked):
+            values = (cs
+                      .contract(ADDR_A)
+                      .method(*methods)
+                      .payload(*payloads)
+                      .values())
+
+        assert values[:20] == list(range(20))
+        assert values[20] is None                              # string 探测未命中 → None（未抛）
+        assert values[21] == b'TKN'.ljust(32, b'\x00')         # bytes32 命中
+
+
+class TestContractResultDecodeErrorHierarchy:
+
+    def test_decode_error_is_contract_call_error(self):
+        assert issubclass(ContractResultDecodeError, ContractCallError)
+        assert issubclass(ContractResultDecodeError, LeafageError)
+
+    def test_decode_error_is_sibling_of_execution_and_service(self):
+        assert not issubclass(ContractResultDecodeError, ContractExecutionError)
+        assert not issubclass(ContractResultDecodeError, ContractCallServiceError)
+        assert not issubclass(ContractExecutionError, ContractResultDecodeError)
 
 
 # ==================== 输入校验 ====================
