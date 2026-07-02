@@ -87,6 +87,31 @@ for token, supply in (chain_state
                       .payload()
                       .zip(token1, token2)):
     print(token, supply)
+
+--- Probing multiple output types for the same call ---
+
+The 4-byte selector is derived from funcName(inputTypes) ONLY — output types don't
+change the on-chain call. So listing the same method with different output types sends
+the SAME eth_call and just decodes the one raw result several ways. This lets you probe
+which output type a contract actually uses:
+
+name_str, name_b32 = (chain_state
+                      .contract(token)
+                      .method('name()(string)', 'name()(bytes32)')
+                      .payload([], [])
+                      .values())
+# If the contract returns bytes32: name_str is None, name_b32 holds the value.
+
+Rules for such a group (calls sharing the same contract + same calldata):
+  - As long as ONE candidate decodes, the group succeeds; candidates that fail to decode
+    yield None instead of raising. This holds even under the default raise_on_error=True,
+    because the SDK groups purely by (contract, calldata) and can't tell a deliberate probe
+    from an accidental duplicate — a failed sibling next to a decoded one is treated as a
+    probe miss.
+  - Only if EVERY candidate fails does it count as an error: raise_on_error=True raises
+    ContractResultDecodeError (wrapping the underlying eth_abi DecodingError); False → None.
+A lone call (unique calldata) that fails to decode is just a group of one with no winner,
+so it follows the same rule: raise (wrapped) under True, None under False.
 """
 
 import itertools
@@ -94,6 +119,7 @@ import re
 
 import eth_utils
 import eth_abi
+import eth_abi.exceptions
 import eth_abi.grammar
 from eth_abi.grammar import BasicType, TupleType
 
@@ -101,6 +127,7 @@ from . import _client
 from ._errors import (
     ContractCallInvalidInputError,
     ContractExecutionError,
+    ContractResultDecodeError,
     ContractCallServiceError,
 )
 
@@ -246,14 +273,16 @@ class ContractCallBuilder:
         else:
             raise ContractCallInvalidInputError('contracts x methods x payloads cant be flat correctly')
 
-        all_return_values = []
+        outcomes = []
         for flat_contract_method_payload in chunked(iter_flat, MULTICALL_CHUNCK_SIZE):
-            _return_values = self._rpc_multicall(flat_contract_method_payload)
-            all_return_values.extend(_return_values)
+            outcomes.extend(self._rpc_multicall(flat_contract_method_payload))
 
-        return all_return_values
+        return self._decode_outcomes(outcomes)
 
     def _rpc_multicall(self, flat_contract_method_payload):
+        # Issue the RPC and classify each call as an exec-error or raw bytes. Decoding happens
+        # later in _decode_outcomes, over the whole batch, so duplicate-selector groups that
+        # straddle a chunk boundary are still grouped correctly.
         call_list = []  # {from, to, input}
         method_signature_list = []
         for contract, method_signature, payload in flat_contract_method_payload:
@@ -285,30 +314,83 @@ class ContractCallBuilder:
 
         result_stats = response['stats']
         result_list = response['results']
+        block_id = result_stats['block_hash']
 
-        return_values = []
-
+        outcomes = []
         for call, result, method_signature in zip(call_list, result_list, method_signature_list):
             err_code = result['code']
             err_msg = result['err']
             if err_code != 0:  # err_code might be a negative number if error occurred. eg: -39004 EVM failed
-                if self._raise_on_error:
-                    raise ContractExecutionError(
-                        code=err_code,
-                        msg=err_msg,
-                        chain_id=self._chain_state._chain_id,
-                        block_id=result_stats['block_hash'],
-                        method=str(method_signature),
-                        call_payload=call,
-                    )
-                return_values.append(None)
+                exec_error = ContractExecutionError(
+                    code=err_code,
+                    msg=err_msg,
+                    chain_id=self._chain_state._chain_id,
+                    block_id=block_id,
+                    method=str(method_signature),
+                    call_payload=call,
+                )
+                outcomes.append({
+                    'call': call, 'method': method_signature,
+                    'exec_error': exec_error, 'raw_bytes': None, 'block_id': block_id,
+                })
             else:
                 res: str = result['result']
                 res_bytes = bytes.fromhex(res.removeprefix('0x'))
-                raw_values = eth_abi.decode(method_signature.output_abi, res_bytes)
-                # auto unpack single value
-                decoded_value = raw_values[0] if isinstance(raw_values, tuple) and len(raw_values) == 1 else raw_values
-                return_values.append(decoded_value)
+                outcomes.append({
+                    'call': call, 'method': method_signature,
+                    'exec_error': None, 'raw_bytes': res_bytes, 'block_id': block_id,
+                })
+
+        return outcomes
+
+    def _decode_outcomes(self, outcomes):
+        # Group calls that hit the same contract with the same calldata — an identical on-chain
+        # call, hence an identical raw result decoded several ways (the output-type probe). The
+        # group succeeds if any candidate decodes; only an all-failed group is a real error.
+        _UNSET = object()
+
+        group_has_winner = {}
+        for outcome in outcomes:
+            outcome['value'] = _UNSET
+            outcome['decode_error'] = None
+            if outcome['exec_error'] is not None:
+                continue
+
+            key = (outcome['call']['to'], outcome['call']['input'])
+            group_has_winner.setdefault(key, False)
+            method_signature = outcome['method']
+            try:
+                raw_values = eth_abi.decode(method_signature.output_abi, outcome['raw_bytes'])
+            except eth_abi.exceptions.DecodingError as exc:
+                outcome['decode_error'] = exc
+                continue
+            # auto unpack single value
+            outcome['value'] = raw_values[0] if isinstance(raw_values, tuple) and len(raw_values) == 1 else raw_values
+            group_has_winner[key] = True
+
+        return_values = []
+        for outcome in outcomes:
+            if outcome['exec_error'] is not None:
+                if self._raise_on_error:
+                    raise outcome['exec_error']
+                return_values.append(None)
+            elif outcome['value'] is not _UNSET:
+                return_values.append(outcome['value'])
+            else:  # decode failed
+                key = (outcome['call']['to'], outcome['call']['input'])
+                if group_has_winner[key]:
+                    return_values.append(None)  # a sibling candidate decoded — probe miss, stay quiet
+                elif self._raise_on_error:
+                    method_signature = outcome['method']
+                    raise ContractResultDecodeError(
+                        method=str(method_signature),
+                        output_abi=method_signature.output_abi,
+                        raw_hex=outcome['raw_bytes'].hex(),
+                        chain_id=self._chain_state._chain_id,
+                        block_id=outcome['block_id'],
+                    ) from outcome['decode_error']
+                else:
+                    return_values.append(None)
 
         return return_values
 

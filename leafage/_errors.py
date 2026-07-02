@@ -4,6 +4,7 @@ __all__ = [
     'ContractCallError',
     'ContractCallInvalidInputError',
     'ContractExecutionError',
+    'ContractResultDecodeError',
     'ContractCallServiceError',
 ]
 
@@ -45,6 +46,26 @@ class ContractExecutionError(ContractCallError):
 
     def __str__(self):
         return f'EVM call failed: [{self.code}] {self.msg!r} for {self.method} @ {self.chain_id} {self.block_id} {self.call_payload}'
+
+
+class ContractResultDecodeError(ContractCallError):
+    """Node returned data that couldn't be ABI-decoded to the declared output type(s).
+
+    Wraps eth_abi's DecodingError family (raised ``from`` the original). Usually means the
+    method's declared output signature doesn't match what the contract actually returns.
+    Not retryable.
+    """
+
+    def __init__(self, method, output_abi, raw_hex, chain_id, block_id):
+        super().__init__(method, output_abi, raw_hex, chain_id, block_id)
+        self.method = method
+        self.output_abi = output_abi
+        self.raw_hex = raw_hex
+        self.chain_id = chain_id
+        self.block_id = block_id
+
+    def __str__(self):
+        return f'cannot decode 0x{self.raw_hex} as {self.output_abi} for {self.method} @ {self.chain_id} {self.block_id}'
 
 
 class ContractCallServiceError(ContractCallError):

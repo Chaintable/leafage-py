@@ -12,6 +12,7 @@ from ._errors import (
     ContractCallError,
     ContractCallInvalidInputError,
     ContractExecutionError,
+    ContractResultDecodeError,
     ContractCallServiceError,
 )
 
@@ -23,5 +24,6 @@ __all__ = [
     'ContractCallError',
     'ContractCallInvalidInputError',
     'ContractExecutionError',
+    'ContractResultDecodeError',
     'ContractCallServiceError',
 ]
