@@ -25,12 +25,12 @@ class ChainState:
     def get_address_code(self, addr):
         block_context = self._get_block_context()
         hex_string = _client.get_address_code(self._chain_id, block_context, addr)
-        return hex_string
+        return hex_string.lower() if isinstance(hex_string, str) else hex_string
 
     def get_storage_at(self, addr, slot):
         block_context = self._get_block_context()
         hex_string = _client.get_storage_at(self._chain_id, block_context, addr, slot)
-        return hex_string
+        return hex_string.lower() if isinstance(hex_string, str) else hex_string
 
     @classmethod
     def get_address_nonce(cls, chain_id, addr):
