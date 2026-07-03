@@ -1,3 +1,5 @@
+import functools
+import time
 from datetime import datetime, UTC
 
 from web3 import Web3
@@ -5,6 +7,24 @@ from hexbytes import HexBytes
 
 from ._endpoints import W3_DICT
 from ._errors import BlockNotFoundError, ContractCallServiceError
+
+
+def _retry_on_service_error(attempts=3, base_delay=0.5, backoff=2.0, max_delay=8.0):
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            for attempt in range(1, attempts + 1):
+                try:
+                    return func(*args, **kwargs)
+                except ContractCallServiceError:
+                    if attempt >= attempts:
+                        raise
+                    delay = min(base_delay * (backoff ** (attempt - 1)), max_delay)
+                    time.sleep(delay)
+
+        return wrapper
+
+    return decorator
 
 
 def _headers() -> dict:
@@ -15,9 +35,11 @@ def _headers() -> dict:
     }
 
 
+@_retry_on_service_error()
 def _request(chain_id: str, method: str, params: list):
+    _make_request = W3_DICT[chain_id].provider.make_request
     try:
-        rpc_response = W3_DICT[chain_id].provider.make_request(
+        rpc_response = _make_request(
             method=method,
             params=params,
             headers=_headers(),  # noqa
