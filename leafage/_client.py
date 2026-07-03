@@ -4,7 +4,7 @@ from web3 import Web3
 from hexbytes import HexBytes
 
 from ._endpoints import W3_DICT
-from ._errors import BlockNotFoundError
+from ._errors import BlockNotFoundError, ContractCallServiceError
 
 
 def _headers() -> dict:
@@ -16,11 +16,15 @@ def _headers() -> dict:
 
 
 def _request(chain_id: str, method: str, params: list):
-    rpc_response = W3_DICT[chain_id].provider.make_request(
-        method=method,
-        params=params,
-        headers=_headers(),  # noqa
-    )
+    try:
+        rpc_response = W3_DICT[chain_id].provider.make_request(
+            method=method,
+            params=params,
+            headers=_headers(),  # noqa
+        )
+    except Exception as exc:
+        raise ContractCallServiceError() from exc
+
     if 'error' in rpc_response:
         if rpc_response['error'].get('code') in (-39006, -39007):
             block_id_msg = rpc_response['error']['message']
@@ -31,8 +35,9 @@ def _request(chain_id: str, method: str, params: list):
                                 .removeprefix('block height')  # block height 9999999 is invalid
                                 .strip())
             raise BlockNotFoundError(chain_id=chain_id, block_id=block_id_msg)
+        else:
+            raise ContractCallServiceError(rpc_response['error'])
 
-        raise Exception(rpc_response['error'])
     return rpc_response['result']
 
 
