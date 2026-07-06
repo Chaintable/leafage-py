@@ -1,10 +1,30 @@
+import functools
+import time
 from datetime import datetime, UTC
 
 from web3 import Web3
 from hexbytes import HexBytes
 
 from ._endpoints import W3_DICT
-from ._errors import BlockNotFoundError
+from ._errors import BlockNotFoundError, ContractCallServiceError
+
+
+def _retry_on_service_error(attempts=3, base_delay=0.5, backoff=2.0, max_delay=8.0):
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            for attempt in range(1, attempts + 1):
+                try:
+                    return func(*args, **kwargs)
+                except ContractCallServiceError:
+                    if attempt >= attempts:
+                        raise
+                    delay = min(base_delay * (backoff ** (attempt - 1)), max_delay)
+                    time.sleep(delay)
+
+        return wrapper
+
+    return decorator
 
 
 def _headers() -> dict:
@@ -15,12 +35,18 @@ def _headers() -> dict:
     }
 
 
+# @_retry_on_service_error()  # safe sleep not ready
 def _request(chain_id: str, method: str, params: list):
-    rpc_response = W3_DICT[chain_id].provider.make_request(
-        method=method,
-        params=params,
-        headers=_headers(),  # noqa
-    )
+    _make_request = W3_DICT[chain_id].provider.make_request
+    try:
+        rpc_response = _make_request(
+            method=method,
+            params=params,
+            headers=_headers(),  # noqa
+        )
+    except Exception as exc:
+        raise ContractCallServiceError() from exc
+
     if 'error' in rpc_response:
         if rpc_response['error'].get('code') in (-39006, -39007):
             block_id_msg = rpc_response['error']['message']
@@ -31,8 +57,9 @@ def _request(chain_id: str, method: str, params: list):
                                 .removeprefix('block height')  # block height 9999999 is invalid
                                 .strip())
             raise BlockNotFoundError(chain_id=chain_id, block_id=block_id_msg)
+        else:
+            raise ContractCallServiceError(rpc_response['error'])
 
-        raise Exception(rpc_response['error'])
     return rpc_response['result']
 
 

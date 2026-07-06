@@ -140,7 +140,6 @@ from ._errors import (
     ContractCallInvalidInputError,
     ContractExecutionError,
     ContractResultDecodeError,
-    ContractCallServiceError,
 )
 
 __all__ = ['ContractCallBuilder']
@@ -310,19 +309,16 @@ class ContractCallBuilder:
                 method_signature
             )
 
-        try:
-            response = _client.contract_multicall(
-                chain_id=self._chain_state._chain_id,
-                block_context=self._chain_state._get_block_context(),
-                block_overrides=self._chain_state.get_block_overrides(),
-                state_overrides=self._chain_state.get_state_overrides(),
-                early_fail=self._raise_on_error,
-                use_parallel=True,
-                disable_cache=False,
-                call_list=call_list,
-            )
-        except Exception as exc:
-            raise ContractCallServiceError() from exc
+        response = _client.contract_multicall(
+            chain_id=self._chain_state._chain_id,
+            block_context=self._chain_state._get_block_context(),
+            block_overrides=self._chain_state.get_block_overrides(),
+            state_overrides=self._chain_state.get_state_overrides(),
+            early_fail=self._raise_on_error,
+            use_parallel=True,
+            disable_cache=False,
+            call_list=call_list,
+        )
 
         result_stats = response['stats']
         result_list = response['results']
