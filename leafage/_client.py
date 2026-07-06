@@ -35,7 +35,7 @@ def _headers() -> dict:
     }
 
 
-@_retry_on_service_error()
+# @_retry_on_service_error()  # safe sleep not ready
 def _request(chain_id: str, method: str, params: list):
     _make_request = W3_DICT[chain_id].provider.make_request
     try:
