@@ -382,7 +382,7 @@ class ContractCallBuilder:
             raw_bytes = outcome['raw_bytes']
             try:
                 raw_values = eth_abi.decode(method_signature.output_abi, raw_bytes)
-            except eth_abi.exceptions.DecodingError as exc:
+            except Exception as exc:
                 outcome['decode_error'] = exc
                 continue
 

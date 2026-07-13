@@ -51,7 +51,7 @@ class ContractExecutionError(ContractCallError):
 class ContractResultDecodeError(ContractCallError):
     """Node returned data that couldn't be ABI-decoded to the declared output type(s).
 
-    Wraps eth_abi's DecodingError family (raised ``from`` the original). Usually means the
+    Wraps exceptions raised while ABI-decoding the raw result. Usually means the
     method's declared output signature doesn't match what the contract actually returns.
     Not retryable.
     """
