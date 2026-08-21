@@ -323,7 +323,6 @@ class ContractCallBuilder:
         result_stats = response['stats']
         result_list = response['results']
         block_id = result_stats['block_hash']
-        print(response)
 
         outcomes = []
         for call, result, method_signature in zip(call_list, result_list, method_signature_list):
