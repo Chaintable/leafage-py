@@ -510,12 +510,20 @@ def _round_trips(output_abi, decoded_values, raw_bytes) -> bool:
     A correct decode of a complete ABI return buffer consumes every byte and canonically
     round-trips. A wrong-type decode that merely happened to succeed (e.g. reading a dynamic
     string's offset word as bytes32) leaves the buffer's structure unaccounted for and fails
-    this check.
+    this check. Some contracts return ABI values with extra zero bytes appended; accept
+    those because they don't change the decoded value.
     """
     try:
-        return eth_abi.encode(output_abi, list(decoded_values)) == raw_bytes
+        encoded = eth_abi.encode(output_abi, list(decoded_values))
     except Exception:
         return False
+
+    if encoded == raw_bytes:
+        return True
+    if len(raw_bytes) > len(encoded):
+        extra = raw_bytes[len(encoded):]
+        return raw_bytes.startswith(encoded) and all(byte == 0 for byte in extra)
+    return False
 
 
 def chunked(iterable, size):
