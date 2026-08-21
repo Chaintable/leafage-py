@@ -286,6 +286,50 @@ class TestContractResultDecode:
         assert name_str is None
         assert name_b32 == b'PEPE'.ljust(32, b'\x00')
 
+    def test_probe_bytes32_accepts_extra_zero_tail(self):
+        """合约返回 bytes32 后带额外 0：probe string 失败，bytes32 仍命中"""
+        cs = _make_chain_state_mock()
+        canonical_raw = eth_abi.encode(['bytes32'], [b'UNI-V1'.ljust(32, b'\x00')])
+        raw = '0x' + (canonical_raw + b'\x00' * 64).hex()
+        mock_result = _make_multicall_result([
+            {'code': 0, 'err': '', 'result': raw},
+            {'code': 0, 'err': '', 'result': raw},
+            {'code': -39004, 'err': 'execution reverted', 'result': ''},
+        ])
+
+        with patch(PATCH_TARGET, return_value=mock_result):
+            name_str, name_b32, upper = (cs
+                                         .contract(ADDR_A)
+                                         .method('symbol()(string)', 'symbol()(bytes32)', 'SYMBOL()(string)')
+                                         .payload([], [], [])
+                                         .options(raise_on_error=False)
+                                         .values())
+
+        assert name_str is None
+        assert name_b32 == b'UNI-V1'.ljust(32, b'\x00')
+        assert upper is None
+
+    def test_probe_rejects_extra_nonzero_tail(self):
+        """额外尾巴有非 0 数据时仍拒绝，避免把动态类型误判成 bytes32"""
+        cs = _make_chain_state_mock()
+        canonical_raw = eth_abi.encode(['bytes32'], [b'UNI-V1'.ljust(32, b'\x00')])
+        raw = '0x' + (canonical_raw + b'\x00' * 31 + b'\x01').hex()
+        mock_result = _make_multicall_result([
+            {'code': 0, 'err': '', 'result': raw},
+            {'code': 0, 'err': '', 'result': raw},
+        ])
+
+        with patch(PATCH_TARGET, return_value=mock_result):
+            name_str, name_b32 = (cs
+                                  .contract(ADDR_A)
+                                  .method('symbol()(string)', 'symbol()(bytes32)')
+                                  .payload([], [])
+                                  .options(raise_on_error=False)
+                                  .values())
+
+        assert name_str is None
+        assert name_b32 is None
+
     def test_probe_bytes32_on_string_return_is_rejected_by_round_trip(self):
         """真实 USDC bug：合约返回 string，probe [bytes32, string] → bytes32 解出垃圾但往返失败 → None"""
         cs = _make_chain_state_mock()
