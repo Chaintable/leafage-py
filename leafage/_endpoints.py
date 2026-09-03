@@ -143,6 +143,7 @@ EVM_CHAIN_IDS: dict[str, int] = {
     'lisk': 1135,
     'orderly': 291,
     'botanix': 3637,
+    'hyper': 999,
 }
 
 def _make_provider(num: int):
