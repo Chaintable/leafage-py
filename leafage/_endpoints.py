@@ -6,7 +6,7 @@ from ._http_provider import CustomWeb3HTTPProvider
 from ._grpc_provider import LeafageGRPCProvider
 from ._grpc_client import connection
 
-_DEFAULT_ENDPOINT = 'http://internal-chaintable-nodex-rpc-proxy-alb-604841886.ap-northeast-1.elb.amazonaws.com'
+_DEFAULT_ENDPOINT = 'http://internal-chaintable-internal-rpc-proxy-259053057.ap-northeast-1.elb.amazonaws.com'
 _ENDPOINT_OVERRIDE = os.environ.get('LEAFAGE_ENDPOINT')
 LEAFAGE_ENDPOINT = _ENDPOINT_OVERRIDE or _DEFAULT_ENDPOINT
 
