@@ -1,2 +1,63 @@
 # leafage-py
 leafage python sdk
+
+```python
+from leafage import EVM, Call
+
+evm = EVM(chain_id, block_id)
+
+block = evm.get_block_by_id(block_id)
+block = evm.get_block_by_height(block_height)
+block = evm.get_latest_block()
+exists = evm.block_exists()
+
+balance = evm.get_balance(owner)  # int, wei
+nonce = evm.get_nonce(owner)  # int, at the instance's block
+code = evm.get_code(token)  # 0x-prefixed bytecode, or "0x"
+raw = evm.get_storage(token)  # slot 0, 0x-prefixed 32-byte value
+raw = evm.get_storage(token, 5)
+raw = evm.get_storage(token, "0x5")  # equivalent to 5
+
+balance = evm.call(token, 'balanceOf(address)(uint256)', [owner])
+supply = evm.call(token, 'totalSupply()(uint256)')
+
+calls = [
+    Call(token_a, 'balanceOf(address)(uint256)', [owner], from_addr=sender),
+    Call(token_b, 'totalSupply()(uint256)'),
+]
+results = evm.call_many(calls)  # Default: raise on failure
+# Alternatively, tolerate individual failures:
+results = evm.call_many(calls, raise_on_error=False)
+```
+
+`Call` validates and encodes its arguments locally without making a request.
+Omitted arguments mean an empty argument list; the default sender is the zero
+address. The description can be reused with different EVM instances. Each
+`call_many` invocation executes again, subject to the existing server cache.
+
+Results preserve input order. A single ABI output is unwrapped, multiple outputs
+return a tuple, and no outputs return `()`. Every call is decoded independently;
+the new API does not implicitly probe alternative output types. By default,
+`call_many` raises `ContractExecutionError` / `ContractResultDecodeError` on
+individual failures. These errors carry `call_index` and `call_payload`. With
+`raise_on_error=False`, individual execution/decode failures return `None` at
+their input positions; successful values are unchanged. Input errors, missing
+blocks, transport errors and service errors always raise, even in
+tolerant mode. `EVM.call()` always raises on failure. The SDK relies on the
+server for response structure and result completeness, as the legacy builder does.
+In strict mode, the server may stop a chunk at the first execution failure.
+
+An empty batch returns `[]` without a request. Batches use at most 20 calls per
+RPC. With `block_id='latest'`, subsequent chunks use the block hash returned by
+the first chunk. Querying another block does not change the instance's block.
+`block_exists()` delegates to the server's `blockIsValid` endpoint, just like
+the legacy `check_block_is_valid`. Its result and errors are propagated unchanged.
+
+`set_block_overrides`, `get_block_overrides`, `set_state_overrides`, and
+`get_state_overrides` retain their existing behavior. Overrides affect only
+contract calls, not block/account/storage queries. Each batch execution takes
+a snapshot of the current overrides.
+
+The existing `ChainState` API and its fluent contract builder remain available
+with their original behavior, including output-type probing and the legacy
+`get_address_nonce(chain_id, addr)` query at `latest`.
