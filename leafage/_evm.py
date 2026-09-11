@@ -52,8 +52,8 @@ class EVM:
         value = _client.get_storage_at(self._chain_id, self._get_block_context(), addr, slot)
         return value.lower() if is_hexstr(value) else value
 
-    def call(self, contract: str, method: str, payload: list = None, *, from_addr=None):
-        call = Call(contract, method, payload, from_addr=from_addr)
+    def call(self, contract: str, method: str, args: list = None, *, from_addr=None):
+        call = Call(contract, method, args, from_addr=from_addr)
         return_value, = self.call_many([call], raise_on_error=True)
         return return_value
 

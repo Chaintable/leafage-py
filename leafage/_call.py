@@ -19,7 +19,7 @@ __all__ = ['Call', 'MultiCall']
 class Call:
     """Validated call description. Construction never makes an RPC request."""
 
-    def __init__(self, contract: str, method: str, payload: list = None, *, from_addr=None):
+    def __init__(self, contract: str, method: str, args: list = None, *, from_addr=None):
         if not is_hexstr(contract, bytes_len=20):
             raise ContractCallInvalidInputError(f'Invalid contract {contract!r}')
         from_addr = ADDR_ZERO if from_addr is None else from_addr
@@ -34,14 +34,14 @@ class Call:
         except Exception as exc:
             raise ContractCallInvalidInputError(f'Invalid method {method!r}') from exc
 
-        payload = [] if payload is None else payload
+        args = [] if args is None else args
         try:
-            payload_bytes = eth_abi.encode(method_signature.input_abi, payload)
+            payload_bytes = eth_abi.encode(method_signature.input_abi, args)
         except Exception as exc:
-            raise ContractCallInvalidInputError(f'Invalid payload {payload!r} for {method}') from exc
+            raise ContractCallInvalidInputError(f'Invalid args {args!r} for {method}') from exc
 
         self._method_signature = method_signature
-        # Store encoded arguments so later mutations of payload cannot change this call.
+        # Store encoded arguments so later mutations of args cannot change this call.
         self._call_payload = {
             'from': from_addr,
             'to': contract,
