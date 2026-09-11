@@ -23,11 +23,11 @@ def response(*results):
 
 
 def test_call_construction_and_repeat_execution():
-    payload = [ADDR_A]
+    args = [ADDR_A]
     with patch(PATCH_TARGET, return_value=response(success(['uint256'], [7]))) as rpc:
-        call = Call(ADDR_B, 'balanceOf(address)(uint256)', payload, from_addr=ADDR_A)
+        call = Call(ADDR_B, 'balanceOf(address)(uint256)', args=args, from_addr=ADDR_A)
         rpc.assert_not_called()
-        payload[0] = ADDR_B
+        args[0] = ADDR_B
         evm = EVM('eth', BLOCK_ID)
         assert evm.call_many([call]) == [7]
         assert evm.call_many([call]) == [7]
