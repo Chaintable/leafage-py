@@ -150,6 +150,23 @@ EVM_CHAIN_IDS: dict[str, int] = {
     'monad': 143,
     'soneium': 1868,
     'uni': 130,
+    'morph': 2818,
+    'swell': 1923,
+    'sophon': 50104,
+    'bera': 80094,
+    'story': 1514,
+    'hemi': 43111,
+    'plume': 98866,
+    'plasma': 9745,
+    'katana': 747474,
+    'xrpl': 1440000,
+    'g0': 16661,
+    'xdc': 50,
+    'citrea': 4114,
+    'lens': 232,
+    'world': 480,
+    'kite': 2366,
+    'abs': 2741,
 }
 
 def _make_provider(num: int):
