@@ -126,6 +126,7 @@ a decode that raises is wrapped as ContractResultDecodeError under raise_on_erro
 yields None under False.
 """
 
+import functools
 import itertools
 import re
 
@@ -133,9 +134,8 @@ import eth_utils
 import eth_abi
 import eth_abi.exceptions
 import eth_abi.grammar
-from eth_abi.grammar import BasicType, TupleType
 
-from . import _client
+from . import _abi_cache, _client
 from ._errors import (
     ContractCallInvalidInputError,
     ContractExecutionError,
@@ -156,7 +156,7 @@ class ContractCallBuilder:
         self._methods: list[_MethodSignature] = []
         self._payloads: list[list] = []
 
-        self._methods_params: list[tuple[BasicType | TupleType]] = []
+        self._methods_params: list[tuple[str, ...]] = []
 
         self._from_addr = ADDR_ZERO
 
@@ -181,8 +181,8 @@ class ContractCallBuilder:
         method_params_list = []
         for method in methods:
             try:
-                method_signature = _MethodSignature(method)
-                method_params = eth_abi.grammar.parse(method_signature.input).components if method_signature.input != '()' else tuple()
+                method_signature = parse_method_signature(method)
+                method_params = method_signature.input_abi
             except Exception:
                 raise ContractCallInvalidInputError(f'{method}')
             method_signature_list.append(method_signature)
@@ -201,8 +201,7 @@ class ContractCallBuilder:
             try:
                 if _params == ():
                     assert _payload == []
-                selector_4bytes = eth_utils.keccak(text=_method.func_name + _method.input)[:4]
-                payload_bytes = eth_abi.encode(_method.input_abi, _payload) if _method.input != '()' else b''
+                payload_bytes = _abi_cache.encode(_method, _payload) if _method.input != '()' else b''
             except Exception:
                 raise ContractCallInvalidInputError(f'Invalid payload {_payload}')
 
@@ -297,13 +296,12 @@ class ContractCallBuilder:
         call_list = []  # {from, to, input}
         method_signature_list = []
         for contract, method_signature, payload in flat_contract_method_payload:
-            selector_4bytes = eth_utils.keccak(text=method_signature.func_name + method_signature.input)[:4]
-            payload_bytes = eth_abi.encode(method_signature.input_abi, payload) if method_signature.input != '()' else b''
+            payload_bytes = _abi_cache.encode(method_signature, payload) if method_signature.input != '()' else b''
 
             call_list.append({
                 'from': self._from_addr,
                 'to': contract,
-                'input': f'0x{selector_4bytes.hex()}{payload_bytes.hex()}'
+                'input': f'0x{method_signature.selector_hex}{payload_bytes.hex()}'
             })
             method_signature_list.append(
                 method_signature
@@ -381,7 +379,7 @@ class ContractCallBuilder:
             method_signature = outcome['method']
             raw_bytes = outcome['raw_bytes']
             try:
-                raw_values = eth_abi.decode(method_signature.output_abi, raw_bytes)
+                raw_values = _abi_cache.decode(method_signature, raw_bytes)
             except Exception as exc:
                 outcome['decode_error'] = exc
                 continue
@@ -411,7 +409,7 @@ class ContractCallBuilder:
                     method_signature = outcome['method']
                     raise ContractResultDecodeError(
                         method=str(method_signature),
-                        output_abi=method_signature.output_abi,
+                        output_abi=list(method_signature.output_abi),
                         raw_hex=outcome['raw_bytes'].hex(),
                         chain_id=self._chain_state._chain_id,
                         block_id=outcome['block_id'],
@@ -472,7 +470,31 @@ class _ReadyExecute:
         return dict(self.zip(*keys))
 
 
+_FUNC_NAME = re.compile(r'[a-zA-Z_$][a-zA-Z0-9_$]*')
+
+# Signatures longer than this are parsed every time rather than kept, and
+# their calls skip the encode/decode caches: the caches bound their entry
+# counts, and this bounds the type strings each entry holds.
+_MAX_CACHED_SIGNATURE_LEN = 512
+
+
 class _MethodSignature:
+    """A parsed ``funcName(inputTypes)(outputTypes)`` method signature.
+
+    Shared between calls (see parse_method_signature), so everything derivable
+    from the string alone is computed here once: the ABI type tuples (also the
+    keys of the encode/decode caches) and the 4-byte selector. The type tuples
+    are tuples of strings, the object keeps no parser nodes and no instance
+    dict, and it refuses attribute writes once built, so that no caller can
+    change what the next call sees; hand out a list copy where a list is part
+    of an existing interface.
+    """
+
+    __slots__ = (
+        '_signature', 'func_name', 'input', 'output', 'input_abi', 'output_abi',
+        'valid_func_name', 'selector', 'selector_hex', 'cacheable', 'decode_cacheable', '_frozen',
+    )
+
     def __init__(self, signature: str):
         input_start = signature.index('(')
         input_end = self.index_end_paren(signature, input_start) + 1
@@ -484,8 +506,31 @@ class _MethodSignature:
 
         # input/output here is always a tuple form like "(uint256)" or "(uint256,address[])",
         # but eth_abi.decode/encode wants the components list ["uint256", ...] — strip the outer layer.
-        self.input_abi = [comp.to_type_str() for comp in eth_abi.grammar.parse(self.input).components] if self.input != '()' else []
-        self.output_abi = [comp.to_type_str() for comp in eth_abi.grammar.parse(self.output).components] if self.output != '()' else []
+        input_components = eth_abi.grammar.parse(self.input).components if self.input != '()' else ()
+        self.input_abi = tuple(comp.to_type_str() for comp in input_components)
+        output_components = eth_abi.grammar.parse(self.output).components if self.output != '()' else ()
+        self.output_abi = tuple(comp.to_type_str() for comp in output_components)
+
+        self.valid_func_name = _FUNC_NAME.fullmatch(self.func_name) is not None
+        # The selector depends on funcName(inputTypes) only; output types do not change the call.
+        self.selector = eth_utils.keccak(text=self.func_name + self.input)[:4]
+        self.selector_hex = self.selector.hex()
+
+        # Whether the encode/decode caches may hold this signature's calls.
+        # Results are cached only for all-static output types: their decoded
+        # size is bounded by the raw bytes, which a dynamic type's is not
+        # (several offsets may point at the same tail).
+        self.cacheable = len(signature) <= _MAX_CACHED_SIGNATURE_LEN
+        self.decode_cacheable = self.cacheable and not any(comp.is_dynamic for comp in output_components)
+        self._frozen = True
+
+    def __setattr__(self, name, value):
+        if getattr(self, '_frozen', False):
+            raise AttributeError(f'{type(self).__name__} is shared between calls and cannot be changed')
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name):
+        raise AttributeError(f'{type(self).__name__} is shared between calls and cannot be changed')
 
     def __str__(self):
         return self._signature
@@ -502,6 +547,21 @@ class _MethodSignature:
                 if depth == 0:
                     return idx
         return -1
+
+
+@functools.lru_cache(maxsize=2048)
+def _method_signature_cached(signature: str) -> _MethodSignature:
+    return _MethodSignature(signature)
+
+
+def parse_method_signature(signature) -> _MethodSignature:
+    """The parsed signature, shared between every call that uses the same string.
+
+    Raises whatever _MethodSignature raises for a malformed one (never cached).
+    """
+    if type(signature) is str and len(signature) <= _MAX_CACHED_SIGNATURE_LEN:
+        return _method_signature_cached(signature)
+    return _MethodSignature(signature)
 
 
 def _round_trips(output_abi, decoded_values, raw_bytes) -> bool:
@@ -537,9 +597,21 @@ def chunked(iterable, size):
         yield chunk
 
 
+_HEXSTR = re.compile(r'0x[\da-fA-F]*')
+_HEXSTR_BY_LEN = {}
+
+
 def is_hexstr(s: str, bytes_len=None):
+    if not isinstance(s, str):
+        return False
     if isinstance(bytes_len, int) and bytes_len > 0:
-        hex_len = bytes_len * 2
-        return isinstance(s, str) and bool(re.compile(rf'0x[\da-fA-F]{{{hex_len}}}').fullmatch(s))
+        # Only plain ints key the pattern cache: an int subclass need not hash.
+        plain = type(bytes_len) is int
+        pattern = _HEXSTR_BY_LEN.get(bytes_len) if plain else None
+        if pattern is None:
+            pattern = re.compile(rf'0x[\da-fA-F]{{{bytes_len * 2}}}')
+            if plain and len(_HEXSTR_BY_LEN) < 64:
+                _HEXSTR_BY_LEN[bytes_len] = pattern
+        return bool(pattern.fullmatch(s))
     else:
-        return isinstance(s, str) and bool(re.compile(r'0x[\da-fA-F]*').fullmatch(s))
+        return bool(_HEXSTR.fullmatch(s))
