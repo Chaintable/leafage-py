@@ -1,11 +1,7 @@
-import re
 from copy import deepcopy
 
-import eth_abi
-import eth_utils
-
-from . import _client
-from ._call_builder import ADDR_ZERO, MULTICALL_CHUNCK_SIZE, _MethodSignature, chunked, is_hexstr
+from . import _abi_cache, _client
+from ._call_builder import ADDR_ZERO, MULTICALL_CHUNCK_SIZE, chunked, is_hexstr, parse_method_signature
 from ._errors import (
     ContractCallInvalidInputError,
     ContractExecutionError,
@@ -27,16 +23,15 @@ class Call:
             raise ContractCallInvalidInputError(f'Invalid from_addr {from_addr!r}')
 
         try:
-            method_signature = _MethodSignature(method)
-            if not re.fullmatch(r'[a-zA-Z_$][a-zA-Z0-9_$]*', method_signature.func_name):
+            method_signature = parse_method_signature(method)
+            if not method_signature.valid_func_name:
                 raise ValueError('invalid function name')
-            selector_4bytes = eth_utils.keccak(text=method_signature.func_name + method_signature.input)[:4]
         except Exception as exc:
             raise ContractCallInvalidInputError(f'Invalid method {method!r}') from exc
 
         args = [] if args is None else args
         try:
-            payload_bytes = eth_abi.encode(method_signature.input_abi, args)
+            payload_bytes = _abi_cache.encode(method_signature, args)
         except Exception as exc:
             raise ContractCallInvalidInputError(f'Invalid args {args!r} for {method}') from exc
 
@@ -45,7 +40,7 @@ class Call:
         self._call_payload = {
             'from': from_addr,
             'to': contract,
-            'input': f'0x{selector_4bytes.hex()}{payload_bytes.hex()}',
+            'input': f'0x{method_signature.selector_hex}{payload_bytes.hex()}',
         }
 
 
@@ -109,10 +104,10 @@ class MultiCall:
             )
         raw_bytes = bytes.fromhex(result['result'].removeprefix('0x'))
         try:
-            values = eth_abi.decode(method_signature.output_abi, raw_bytes)
+            values = _abi_cache.decode(method_signature, raw_bytes)
         except Exception as exc:
             raise ContractResultDecodeError(
-                method=str(method_signature), output_abi=method_signature.output_abi, raw_hex=raw_bytes.hex(),
+                method=str(method_signature), output_abi=list(method_signature.output_abi), raw_hex=raw_bytes.hex(),
                 chain_id=self._evm._chain_id, block_id=block_id,
             ) from exc
         return values[0] if len(values) == 1 else values
