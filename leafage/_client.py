@@ -2,9 +2,9 @@ import functools
 import time
 from datetime import datetime, UTC
 
-from web3 import Web3
 from hexbytes import HexBytes
 
+from ._abi_cache import checksum_address
 from ._endpoints import W3_DICT
 from ._errors import BlockNotFoundError, ContractCallServiceError
 
@@ -80,9 +80,9 @@ def contract_multicall(
     """
     for call in call_list:
         if 'from' in call.keys():
-            call['from'] = Web3.to_checksum_address(call['from'])
+            call['from'] = checksum_address(call['from'])
         if 'to' in call.keys():
-            call['to'] = Web3.to_checksum_address(call['to'])
+            call['to'] = checksum_address(call['to'])
         assert {'to', 'input'}.issubset(call.keys())
 
     if state_overrides:
@@ -130,7 +130,7 @@ def get_address_balance(chain_id, block_context, addr) -> str:
     return _request(
         chain_id,
         method='getAddressBalance',  # noqa
-        params=[Web3.to_checksum_address(addr), block_context],
+        params=[checksum_address(addr), block_context],
     )
 
 
@@ -138,7 +138,7 @@ def get_address_nonce(chain_id, block_context, addr) -> str:
     return _request(
         chain_id,
         method='getAddressNonce',  # noqa
-        params=[Web3.to_checksum_address(addr), block_context],
+        params=[checksum_address(addr), block_context],
     )
 
 
@@ -146,7 +146,7 @@ def get_address_code(chain_id, block_context, addr) -> str:
     return _request(
         chain_id,
         method='getAddressCode',  # noqa
-        params=[Web3.to_checksum_address(addr), block_context],
+        params=[checksum_address(addr), block_context],
     )
 
 
@@ -154,5 +154,5 @@ def get_storage_at(chain_id, block_context, addr, slot) -> str:
     return _request(
         chain_id,
         method='getStorageAt',  # noqa
-        params=[Web3.to_checksum_address(addr), HexBytes(slot).to_0x_hex(), block_context],
+        params=[checksum_address(addr), HexBytes(slot).to_0x_hex(), block_context],
     )
