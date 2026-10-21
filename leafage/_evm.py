@@ -1,6 +1,5 @@
 from . import _client
-from ._call import Call, MultiCall
-from ._call_builder import is_hexstr
+from ._call import Call, MultiCall, is_hexstr
 
 
 __all__ = ['EVM']

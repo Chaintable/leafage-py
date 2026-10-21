@@ -67,10 +67,11 @@ Anthropic有同步/异步/流式 多套接口，多种重试策略，多种模�
 leafage
 - __init__.py
 ```
-from ._chain import ChainState
+from ._evm import EVM
+from ._call import Call
 from ._errors import *
 __all__ = [
-    "ChainState",
+    "EVM", "Call",
     "LeafageError", "BlockNotFoundError",
     "ContractCallError", "ContractCallInvalidInputError",
     "ContractExecutionError", "ContractCallServiceError",
@@ -81,41 +82,28 @@ __all__ = [
   - def get_block_latest
   - .... 
 - _errors.py -- 所有异常
-- _chain.py -- ChainState实现
-- _call_builder.py -- ContractCallBuilder实现
+- _evm.py -- EVM 区块、账户查询及合约调用入口
+- _call.py -- Call 调用描述、MultiCall 批量执行及方法签名解析、分批和十六进制校验工具
 - _endpoints.py -- W3_DICT、EVM_CHAIN_IDS配置
 - _http_provider.py -- W3CustomHTTPProvider实现
 
 ## 用户使用 
 
 ```
-import logging
-from leafage import ChainState, BlockNotFoundError
+from leafage import EVM, Call
 from chaintable.utils import hash_md5
-
-logger = logging.getLogger('balance.parse.uniswap2.liquidity')
 
 def _(chain_id, block_id, contract, user_addr):
     pool_id = contract['id']
-    try:
-        chain_state = ChainState(chain_id, block_id)
-    except BlockNotFoundError as exc:
-        logger.error(f'{exc} {chain_id} {block_id}')  # 仅演示 实际不会在解析函数中捕获
-        raise exc
+    evm = EVM(chain_id, block_id)
 
-    token0_id, token1_id, reserves, total_supply, balance = (
-        chain_state
-        .contract(pool_id)
-        .method(
-            'token0()(address)',
-            'token1()(address)',
-            'getReserves()(uint112,uint112,uint32)',
-            'totalSupply()(uint256)',
-            'balanceOf(address)(uint256)',
-        )
-        .payload( [], [], [], [], [user_addr], )
-        .values()
-    )
+    token0_id, token1_id, reserves, total_supply, balance = evm.call_many([
+        Call(pool_id, 'token0()(address)'),
+        Call(pool_id, 'token1()(address)'),
+        Call(pool_id, 'getReserves()(uint112,uint112,uint32)'),
+        Call(pool_id, 'totalSupply()(uint256)'),
+        Call(pool_id, 'balanceOf(address)(uint256)', [user_addr]),
+    ])
     token0_raw_amount, token1_raw_amount, *_ = reserves
     supply_raw_amount0 = balance / total_supply * token0_raw_amount
     supply_raw_amount1 = balance / total_supply * token1_raw_amount

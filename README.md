@@ -44,20 +44,22 @@ individual failures. These errors carry `call_index` and `call_payload`. With
 their input positions; successful values are unchanged. Input errors, missing
 blocks, transport errors and service errors always raise, even in
 tolerant mode. `EVM.call()` always raises on failure. The SDK relies on the
-server for response structure and result completeness, as the legacy builder does.
+server for response structure and result completeness.
 In strict mode, the server may stop a chunk at the first execution failure.
 
 An empty batch returns `[]` without a request. Batches use at most 20 calls per
 RPC. With `block_id='latest'`, subsequent chunks use the block hash returned by
 the first chunk. Querying another block does not change the instance's block.
-`block_exists()` delegates to the server's `blockIsValid` endpoint, just like
-the legacy `check_block_is_valid`. Its result and errors are propagated unchanged.
+`block_exists()` delegates to the server's `blockIsValid` endpoint.
+Its result and errors are propagated unchanged.
 
 `set_block_overrides`, `get_block_overrides`, `set_state_overrides`, and
 `get_state_overrides` retain their existing behavior. Overrides affect only
 contract calls, not block/account/storage queries. Each batch execution takes
 a snapshot of the current overrides.
 
-The existing `ChainState` API and its fluent contract builder remain available
-with their original behavior, including output-type probing and the legacy
-`get_address_nonce(chain_id, addr)` query at `latest`.
+`ChainState` and its fluent contract builder have been removed. Use `EVM` for
+queries and `Call` with `EVM.call_many()` for batches. `EVM.get_nonce()` queries
+the instance's block; use `EVM(chain_id)` to query `latest`. Calls decode only
+their declared output types; callers must handle alternative output types
+explicitly.

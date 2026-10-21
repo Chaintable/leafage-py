@@ -1,11 +1,12 @@
+import itertools
 import re
 from copy import deepcopy
 
 import eth_abi
+import eth_abi.grammar
 import eth_utils
 
 from . import _client
-from ._call_builder import ADDR_ZERO, MULTICALL_CHUNCK_SIZE, _MethodSignature, chunked, is_hexstr
 from ._errors import (
     ContractCallInvalidInputError,
     ContractExecutionError,
@@ -14,6 +15,10 @@ from ._errors import (
 
 
 __all__ = ['Call', 'MultiCall']
+
+
+ADDR_ZERO = '0x0000000000000000000000000000000000000000'
+MULTICALL_CHUNCK_SIZE = 20
 
 
 class Call:
@@ -116,3 +121,54 @@ class MultiCall:
                 chain_id=self._evm._chain_id, block_id=block_id,
             ) from exc
         return values[0] if len(values) == 1 else values
+
+
+class _MethodSignature:
+    def __init__(self, signature: str):
+        input_start = signature.index('(')
+        input_end = self.index_end_paren(signature, input_start) + 1
+
+        self._signature = signature
+        self.func_name = signature[:input_start]
+        self.input = signature[input_start:input_end]
+        self.output = signature[input_end:]
+
+        # input/output here is always a tuple form like "(uint256)" or "(uint256,address[])",
+        # but eth_abi.decode/encode wants the components list ["uint256", ...] — strip the outer layer.
+        self.input_abi = [comp.to_type_str() for comp in eth_abi.grammar.parse(self.input).components] if self.input != '()' else []
+        self.output_abi = [comp.to_type_str() for comp in eth_abi.grammar.parse(self.output).components] if self.output != '()' else []
+
+    def __str__(self):
+        return self._signature
+
+    @staticmethod
+    def index_end_paren(string: str, start: int) -> int:
+        depth = 0
+        for idx in range(start, len(string)):
+            char = string[idx]
+            if char == '(':
+                depth += 1
+            elif char == ')':
+                depth -= 1
+                if depth == 0:
+                    return idx
+        return -1
+
+
+def chunked(iterable, size):
+    if size < 1:
+        raise ValueError(f'size should be >= 1, got {size}')
+    it = iter(iterable)
+    while True:
+        chunk = tuple(itertools.islice(it, size))
+        if not chunk:
+            break
+        yield chunk
+
+
+def is_hexstr(s: str, bytes_len=None):
+    if isinstance(bytes_len, int) and bytes_len > 0:
+        hex_len = bytes_len * 2
+        return isinstance(s, str) and bool(re.compile(rf'0x[\da-fA-F]{{{hex_len}}}').fullmatch(s))
+    else:
+        return isinstance(s, str) and bool(re.compile(r'0x[\da-fA-F]*').fullmatch(s))

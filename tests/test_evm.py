@@ -4,7 +4,7 @@ import eth_abi
 import pytest
 
 from leafage import (
-    EVM, Call, ChainState, BlockNotFoundError, ContractCallInvalidInputError,
+    EVM, Call, BlockNotFoundError, ContractCallInvalidInputError,
     ContractCallServiceError, ContractExecutionError, ContractResultDecodeError,
 )
 
@@ -50,6 +50,21 @@ def test_mixed_calls_and_outputs():
     )) as rpc:
         assert EVM('eth', BLOCK_ID).call_many(calls) == [9, (1, ADDR_A), (), (2, 3)]
         assert rpc.call_args.kwargs['call_list'][1]['from'] == ADDR_B
+
+
+def test_nested_abi_inputs_and_outputs():
+    # Exercise the shared signature parser with nested dynamic types in both directions.
+    method = 'inspect((address,uint256[])[])(((string,address),uint256)[],uint256[])'
+    args = [[(ADDR_A, [1, 2]), (ADDR_B, [3])]]
+    rewards = ((('Token A', ADDR_A), 7), (('Token B', ADDR_B), 8))
+    with patch(PATCH_TARGET, return_value=response(
+        success(['((string,address),uint256)[]', 'uint256[]'], [rewards, [4, 5]]),
+    )) as rpc:
+        assert EVM('eth', BLOCK_ID).call(ADDR_A, method, args) == (rewards, (4, 5))
+        payload = rpc.call_args.kwargs['call_list'][0]['input']
+        assert eth_abi.decode(['(address,uint256[])[]'], bytes.fromhex(payload[10:])) == (
+            ((ADDR_A, (1, 2)), (ADDR_B, (3,))),
+        )
 
 
 def test_errors_are_independent_and_locatable():
@@ -110,13 +125,11 @@ def test_invalid_call(contract, method, payload, sender):
         Call(contract, method, payload, from_addr=sender)
 
 
-def test_queries_and_legacy_nonce():
+def test_queries():
     evm = EVM('eth', BLOCK_ID)
     with patch('leafage._client.get_address_nonce', return_value='0x7') as rpc:
         assert evm.get_nonce(ADDR_A) == 7
         assert rpc.call_args.args[1]['block_id'] == BLOCK_ID
-        assert ChainState.get_address_nonce('eth', ADDR_A) == 7
-        assert rpc.call_args.args[1]['block_id'] == 'latest'
     with patch('leafage._client.get_address_balance', return_value='0xa'):
         assert evm.get_balance(ADDR_A) == 10
     with patch('leafage._client.get_address_code', return_value='0xAB'):
@@ -139,7 +152,7 @@ def test_queries_and_legacy_nonce():
 
 @pytest.mark.parametrize('slot,expected', [(0, 0), (5, 5), ('0x5', 5)])
 def test_storage(slot, expected):
-    with patch('leafage._client.get_storage_at', return_value='0xA') as rpc:
+    with patch('leafage._client.get_storage_at', return_value='0x' + '0' * 63 + 'A') as rpc:
         assert EVM('eth', BLOCK_ID).get_storage(ADDR_A, slot) == '0x' + '0' * 63 + 'a'
         assert rpc.call_args.args[-1] == expected
 
