@@ -5,7 +5,6 @@ try:
 except PackageNotFoundError:  # 源码树里没装时（未 build）
     __version__ = "0+unknown"
 
-from ._chain import ChainState
 from ._call import Call
 from ._evm import EVM
 from ._errors import (
@@ -20,7 +19,6 @@ from ._errors import (
 
 __all__ = [
     '__version__',
-    'ChainState',
     'EVM',
     'Call',
     'LeafageError',

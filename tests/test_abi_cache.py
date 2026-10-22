@@ -7,7 +7,7 @@ from web3 import Web3
 
 from leafage import _abi_cache
 from leafage._call import Call
-from leafage._call_builder import _MethodSignature, is_hexstr, parse_method_signature
+from leafage._call import _MethodSignature, is_hexstr, parse_method_signature
 from leafage import _client
 from leafage._errors import ContractCallInvalidInputError, ContractResultDecodeError
 from leafage._evm import EVM
@@ -219,3 +219,25 @@ def test_shared_signature_has_no_instance_dict_or_parser_nodes():
     sig = parse_method_signature('first(uint256)()')
     assert not hasattr(sig, '__dict__')
     assert not hasattr(sig, 'input_components')
+
+
+def test_repeated_evm_calls_use_abi_caches_and_still_request_each_time(monkeypatch):
+    requests = []
+    raw = '0x' + eth_abi.encode(['uint256'], [123]).hex()
+
+    def fake_request(chain_id, method, params):
+        requests.append((chain_id, method, params))
+        return {'stats': {'block_hash': '0x' + 'ab' * 32},
+                'results': [{'code': 0, 'err': '', 'result': raw}]}
+
+    monkeypatch.setattr(_client, '_request', fake_request)
+    evm = EVM('eth')
+    assert evm.call(ADDR, 'balanceOf(address)(uint256)', [ADDR]) == 123
+    encode_hits = _abi_cache._encode_cached.cache_info().hits
+    decode_hits = _abi_cache._decode_cached.cache_info().hits
+    assert evm.call(ADDR, 'balanceOf(address)(uint256)', [ADDR]) == 123
+    assert _abi_cache._encode_cached.cache_info().hits == encode_hits + 1
+    assert _abi_cache._decode_cached.cache_info().hits == decode_hits + 1
+    assert len(requests) == 2
+    assert requests[0][1] == requests[1][1] == 'contractMultiCall'
+    assert requests[0][2][0] == requests[1][2][0]
