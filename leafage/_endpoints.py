@@ -169,6 +169,9 @@ EVM_CHAIN_IDS: dict[str, int] = {
     'abs': 2741,
     'arc': 5042,
     'rise': 4153,
+    'ape': 33139,
+    'elysium': 99901,
+    'tempo': 4217,
 }
 
 def _make_provider(num: int):
