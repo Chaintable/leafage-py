@@ -63,3 +63,9 @@ queries and `Call` with `EVM.call_many()` for batches. `EVM.get_nonce()` queries
 the instance's block; use `EVM(chain_id)` to query `latest`. Calls decode only
 their declared output types; callers must handle alternative output types
 explicitly.
+
+### EVM network IDs
+
+Notebook proxy calls resolve short chain names through `blockdb.list_chains(None)` on first use and refresh the snapshot after 60 seconds. Each positive `evm_chain_id` selects a node regardless of the table lifecycle state. A registered name without a positive ID cannot route. Registry transport failures propagate to the caller.
+
+The original mapping remains available to standalone HTTP clients, explicit `LEAFAGE_ENDPOINT` overrides, older SDKs without the registry field and unregistered networks whose number is not claimed by another chain. Add new proxy routes in BlockDB. BlockX supplies its own provider through the host bridge.

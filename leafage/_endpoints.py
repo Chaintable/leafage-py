@@ -1,4 +1,8 @@
 import os
+import threading
+import time
+
+import grpc
 
 from web3 import Web3
 
@@ -10,6 +14,8 @@ _DEFAULT_ENDPOINT = 'http://internal-chaintable-internal-rpc-proxy-259053057.ap-
 _ENDPOINT_OVERRIDE = os.environ.get('LEAFAGE_ENDPOINT')
 LEAFAGE_ENDPOINT = _ENDPOINT_OVERRIDE or _DEFAULT_ENDPOINT
 
+# Frozen compatibility routes for standalone HTTP and chains outside BlockDB.
+# Register new chains in BlockDB instead of extending this snapshot.
 EVM_CHAIN_IDS: dict[str, int] = {
     'eth': 1,
     'bsc': 56,
@@ -183,7 +189,63 @@ def _make_provider(num: int):
     return CustomWeb3HTTPProvider(endpoint_uri=f'{_DEFAULT_ENDPOINT}/{num}')
 
 
-W3_DICT: dict[str, Web3] = {
-    chain_id: Web3(provider=_make_provider(num))
-    for chain_id, num in EVM_CHAIN_IDS.items()
-}
+def _list_chains():
+    # Optional on standalone installations. Notebook already installs blockdb-py.
+    try:
+        import blockdb
+    except ModuleNotFoundError as exc:
+        if exc.name != 'blockdb':
+            raise
+        return []
+    if not hasattr(blockdb, 'list_chains'):
+        return []
+    try:
+        return blockdb.list_chains(None)
+    except grpc.RpcError as exc:
+        if exc.code() == grpc.StatusCode.UNIMPLEMENTED:
+            return []
+        raise
+
+
+class _RegistryEndpoints:
+    """Resolve names lazily, sharing one bounded snapshot across all proxy calls."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._expires = 0.0
+        self._routes = {}
+        self._providers = {}
+
+    def _refresh(self):
+        now = time.monotonic()
+        if now < self._expires:
+            return
+        rows = _list_chains()
+        registered = {row['id']: row['evm_chain_id'] for row in rows if 'evm_chain_id' in row}
+        numbers = set(registered.values())
+        routes = {name: num for name, num in EVM_CHAIN_IDS.items()
+                  if name not in registered and num not in numbers}
+        routes.update((name, num) for name, num in registered.items() if num > 0)
+        self._providers = {name: w3 for name, w3 in self._providers.items()
+                           if self._routes[name] == routes.get(name)}
+        self._routes = routes
+        self._expires = now + 60
+
+    def __getitem__(self, chain_id: str) -> Web3:
+        with self._lock:
+            self._refresh()
+            if chain_id not in self._providers:
+                self._providers[chain_id] = Web3(provider=_make_provider(self._routes[chain_id]))
+            return self._providers[chain_id]
+
+    def __contains__(self, chain_id: str) -> bool:
+        with self._lock:
+            self._refresh()
+            return chain_id in self._routes
+
+
+# Keep the mutable dictionary expected by existing embedded runtimes.
+if connection.proxy_enabled() and not _ENDPOINT_OVERRIDE:
+    W3_DICT = _RegistryEndpoints()
+else:
+    W3_DICT = {name: Web3(provider=_make_provider(num)) for name, num in EVM_CHAIN_IDS.items()}
