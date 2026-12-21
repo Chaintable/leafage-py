@@ -27,11 +27,11 @@ def _retry_on_service_error(attempts=3, base_delay=0.5, backoff=2.0, max_delay=8
     return decorator
 
 
-def _headers() -> dict:
+def _headers(retries: int = 0) -> dict:
     return {
         'x-load-deadline': str(int(datetime.now(UTC).timestamp()) + 10),  # timeout 10s
-        'x-load-priority': 'middle',  # high, middle, low
-        'x-load-retries': '2',
+        'x-load-priority': 'high',  # high, medium, low
+        'x-load-retries': str(max(0, retries)),
     }
 
 
