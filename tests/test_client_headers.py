@@ -5,12 +5,12 @@ from unittest.mock import MagicMock, patch
 from leafage import _client
 
 
-def test_headers_defaults_to_medium_priority_and_zero_retries():
+def test_headers_defaults_to_high_priority_and_zero_retries():
     before = int(datetime.now(UTC).timestamp())
     headers = _client._headers()
     after = int(datetime.now(UTC).timestamp())
 
-    assert headers['x-load-priority'] == 'medium'
+    assert headers['x-load-priority'] == 'high'
     assert headers['x-load-retries'] == '0'
     deadline = int(headers['x-load-deadline'])
     assert before + 10 <= deadline <= after + 10
@@ -32,6 +32,6 @@ def test_request_sends_valid_load_headers():
     assert result == {'number': 1}
     provider.make_request.assert_called_once()
     headers = provider.make_request.call_args.kwargs['headers']
-    assert headers['x-load-priority'] == 'medium'
+    assert headers['x-load-priority'] == 'high'
     assert headers['x-load-retries'] == '0'
     assert headers['x-load-deadline'].isdigit()
